@@ -38,6 +38,17 @@ rsync -avz \
   --exclude '*.pyc' \
   --exclude '.conda' \
   --exclude '.venv' \
+  `# .env holds the server's own SMTP/webhook secrets and discovery settings.` \
+  `# It is configured on the box, not here; pushing the local one silently` \
+  `# replaces live credentials and drops keys this copy never had.` \
+  --exclude '.env' \
+  `# Local tooling caches — .mypy_cache alone is ~32MB of noise.` \
+  --exclude '.mypy_cache' \
+  --exclude '.pytest_cache' \
+  --exclude '.vscode' \
+  --exclude '.claude' \
+  --exclude '.github' \
+  --exclude '.DS_Store' \
   --exclude 'data/*.json' \
   --exclude 'data/*.db*' \
   --exclude 'data/images/' \
