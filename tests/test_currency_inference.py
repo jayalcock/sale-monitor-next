@@ -17,7 +17,12 @@ def test_jensonusa_infers_usd(monkeypatch):
             self.status_code = status_code
 
     # Avoid real network and force detection path
-    monkeypatch.setattr(extractor, "session", type("S", (), {"get": lambda _self, url, timeout: DummyResp("{}", 200)})())
+    # Stands in for requests.Session: carries headers and tolerates the
+    # keyword arguments the shared transport passes through.
+    monkeypatch.setattr(extractor, "session", type("S", (), {
+        "headers": {},
+        "get": lambda _self, url, **kwargs: DummyResp("{}", 200),
+    })())
     monkeypatch.setattr(extractor, "_detect_currency_from_html", lambda html, url: "USD")
 
     price, _source, currency = extractor.extract_price_with_currency(
@@ -35,7 +40,12 @@ def test_curvecycling_detects_cad(monkeypatch):
             self.text = text
             self.status_code = status_code
 
-    monkeypatch.setattr(extractor, "session", type("S", (), {"get": lambda _self, url, timeout: DummyResp("{}", 200)})())
+    # Stands in for requests.Session: carries headers and tolerates the
+    # keyword arguments the shared transport passes through.
+    monkeypatch.setattr(extractor, "session", type("S", (), {
+        "headers": {},
+        "get": lambda _self, url, **kwargs: DummyResp("{}", 200),
+    })())
     monkeypatch.setattr(extractor, "_detect_currency_from_html", lambda html, url: "CAD")
 
     price, _source, currency = extractor.extract_price_with_currency(

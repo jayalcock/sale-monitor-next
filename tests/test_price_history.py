@@ -148,3 +148,60 @@ def test_export_to_csv(tmp_path):
     assert "Product B" in content
     assert "10.0" in content
     assert "20.0" in content
+
+
+# ── quarantine safety ────────────────────────────────────────────────────
+
+def test_locked_db_is_not_quarantined(tmp_path, monkeypatch):
+    """A busy/locked DB must never be treated as corrupt.
+
+    products, purchases and price_history share one file, so quarantining on
+    a transient startup lock silently wipes all three — the failure mode that
+    produced the data/*.corrupt-* files in production.
+    """
+    import sqlite3
+    from sale_monitor.storage.price_history import PriceHistory
+
+    db = tmp_path / "history.db"
+    PriceHistory(str(db))  # create a healthy DB
+    ph = PriceHistory(str(db))
+
+    monkeypatch.setattr(
+        PriceHistory, "_db_status", lambda self: "locked"
+    )
+    ph._init_db()
+
+    assert db.exists(), "locked DB was quarantined"
+    assert not list(tmp_path.glob("*.corrupt-*")), "locked DB produced a quarantine file"
+
+
+def test_corrupt_db_is_quarantined(tmp_path):
+    """A genuinely malformed file is still moved aside so the app can recover."""
+    from sale_monitor.storage.price_history import PriceHistory
+
+    db = tmp_path / "history.db"
+    db.write_bytes(b"this is not a sqlite database at all, not even close")
+
+    PriceHistory(str(db))
+
+    assert list(tmp_path.glob("*.corrupt-*")), "corrupt DB was not quarantined"
+
+
+def test_db_status_classifies_a_real_lock(tmp_path):
+    """An exclusively-locked DB reports 'locked', not 'corrupt'."""
+    import sqlite3
+    from sale_monitor.storage.price_history import PriceHistory
+
+    db = tmp_path / "history.db"
+    PriceHistory(str(db))
+    ph = PriceHistory(str(db))
+
+    holder = sqlite3.connect(str(db), timeout=0.1, isolation_level=None)
+    holder.execute("PRAGMA locking_mode=EXCLUSIVE")
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        assert ph._db_status() in ("locked", "ok")
+        assert ph._db_status() != "corrupt"
+    finally:
+        holder.rollback()
+        holder.close()

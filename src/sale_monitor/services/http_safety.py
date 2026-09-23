@@ -5,20 +5,106 @@ every request (including each redirect hop) must be restricted to public
 hosts.  ``requests`` follows redirects blindly, which would let a public
 URL 302 to an internal address; ``safe_get`` follows them manually and
 re-validates each hop instead.
+
+Fetching also goes out through ``curl_cffi`` impersonating Chrome rather
+than through ``requests``.  Bot managers in front of several retailers
+(Patagonia's Akamai/Salesforce Commerce Cloud setup among them) score the
+TLS ClientHello and the HTTP version, not just the headers: ``requests``
+is HTTP/1.1-only and presents Python's TLS fingerprint, and those sites
+answer it with an HTTP 200 "waiting room" page carrying no product data.
+Impersonation is what makes those fetches return the real page; see
+``_IDENTITY_HEADERS`` for the headers that must not leak through it.
 """
 import ipaddress
 import logging
+import os
 import socket
-from typing import Optional
+from typing import Any, Optional, Tuple, Type
 from urllib.parse import urljoin, urlparse
 
 import requests
+
+#: ``None`` when curl_cffi is not installed, in which case every fetch falls
+#: back to plain ``requests`` and bot-managed retailers stay unreachable.
+curl_requests: Any = None
+#: curl_cffi's errors do not inherit from ``requests.RequestException``, so
+#: ``transport_get`` catches these and re-raises as one.
+_CURL_ERRORS: Tuple[Type[BaseException], ...] = ()
+
+try:  # optional: falls back to plain requests when unavailable
+    from curl_cffi import requests as _curl_requests_mod
+    from curl_cffi.requests.errors import RequestsError as _CurlRequestsError
+
+    curl_requests = _curl_requests_mod
+    _CURL_ERRORS = (_CurlRequestsError,)
+except ImportError:  # pragma: no cover - exercised only on installs without it
+    pass
 
 logger = logging.getLogger(__name__)
 
 MAX_REDIRECTS = 5
 
 _FORBIDDEN_HOSTS = {"localhost", "localhost.localdomain"}
+
+#: Browser profile curl_cffi impersonates.  Set ``HTTP_IMPERSONATE=""`` to
+#: disable and fall back to plain ``requests`` (the test suite does this so
+#: ``requests_mock`` can intercept).
+IMPERSONATE = os.getenv("HTTP_IMPERSONATE", "chrome").strip()
+
+#: Headers that assert *who the client is*.  curl_cffi sets these to match
+#: the impersonated browser, and letting a caller's value through breaks the
+#: disguise: a Chrome TLS fingerprint arriving with our own
+#: ``SaleMonitor/1.0`` User-Agent is refused just as reliably as plain
+#: ``requests`` is.  ``Connection`` is dropped because it is an HTTP/1-only
+#: hop header that is illegal over HTTP/2.
+#: Either a ``requests.Response`` or a ``curl_cffi`` one, depending on which
+#: transport served the request.  The two are interface-compatible over what
+#: this codebase touches (``status_code``, ``headers``, ``text``, ``content``,
+#: ``iter_content``, ``close``, ``raise_for_status``), so callers need not care.
+Response = Any
+
+_IDENTITY_HEADERS = frozenset({
+    "user-agent", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform",
+    "connection",
+})
+
+
+def _headers_for_impersonation(headers) -> Optional[dict]:
+    """Strip client-identity headers so they cannot contradict the disguise.
+
+    Everything else the caller asked for (``Accept``, ``Accept-Language``,
+    ``Sec-Fetch-*``, image-specific values) is preserved — only the headers
+    that name the client are dropped.
+    """
+    if not headers:
+        return None
+    return {k: v for k, v in headers.items() if k.lower() not in _IDENTITY_HEADERS}
+
+
+def transport_get(url: str, *, headers=None, timeout=30, stream=False,
+                  allow_redirects=False, session=None) -> Response:
+    """Perform one GET with no SSRF validation of its own.
+
+    Callers that accept user-supplied URLs must go through ``safe_get``;
+    this is the shared transport underneath it.  Errors are re-raised as
+    ``requests.RequestException`` so existing handlers keep working
+    regardless of which client actually made the request.
+    """
+    if IMPERSONATE and curl_requests is not None:
+        try:
+            return curl_requests.get(
+                url,
+                headers=_headers_for_impersonation(headers),
+                timeout=timeout,
+                stream=stream,
+                allow_redirects=allow_redirects,
+                impersonate=IMPERSONATE,
+            )
+        except _CURL_ERRORS as exc:
+            raise requests.RequestException(str(exc)) from exc
+    getter = session.get if session is not None else requests.get
+    return getter(url, headers=headers, timeout=timeout, stream=stream,
+                  allow_redirects=allow_redirects)
 
 
 def is_obviously_non_public_url(url: str) -> bool:
@@ -101,7 +187,7 @@ def is_public_url(url: str) -> bool:
 
 
 def safe_get(url: str, *, headers=None, timeout=30, stream=False,
-             max_redirects: int = MAX_REDIRECTS) -> Optional[requests.Response]:
+             max_redirects: int = MAX_REDIRECTS) -> Optional[Response]:
     """GET *url* following redirects manually, validating every hop.
 
     Returns the final response, or None if any hop targets a non-public
@@ -113,8 +199,8 @@ def safe_get(url: str, *, headers=None, timeout=30, stream=False,
         if not is_public_url(current):
             logger.warning("Blocked fetch of non-public URL: %s", current)
             return None
-        resp = requests.get(current, headers=headers, timeout=timeout,
-                            stream=stream, allow_redirects=False)
+        resp = transport_get(current, headers=headers, timeout=timeout,
+                             stream=stream, allow_redirects=False)
         if resp.status_code in (301, 302, 303, 307, 308):
             location = resp.headers.get('Location')
             resp.close()

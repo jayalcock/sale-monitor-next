@@ -25,17 +25,27 @@ class PriceHistory:
         self._init_db()
 
     # --- integrity helpers ---
-    def _integrity_ok(self) -> bool:
-        """Return True if the SQLite file passes PRAGMA integrity_check."""
+    def _db_status(self) -> str:
+        """Classify the DB file before any destructive quarantine decision.
+
+        Returns "ok", "locked" (another process holds the file — transient,
+        must NOT be treated as corruption), or "corrupt" (genuinely malformed).
+        The busy timeout lets brief startup contention resolve instead of being
+        misread as corruption and quarantining the shared products table.
+        """
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                try:
-                    row = conn.execute("PRAGMA integrity_check").fetchone()
-                    return bool(row and row[0] == "ok")
-                except sqlite3.DatabaseError:
-                    return False
-        except sqlite3.DatabaseError:
-            return False
+            with sqlite3.connect(self.db_path, timeout=5.0) as conn:
+                row = conn.execute("PRAGMA integrity_check").fetchone()
+                return "ok" if (row and row[0] == "ok") else "corrupt"
+        except sqlite3.DatabaseError as e:
+            msg = str(e).lower()
+            if "lock" in msg or "busy" in msg:
+                return "locked"
+            return "corrupt"
+
+    def _integrity_ok(self) -> bool:
+        """Back-compat shim: True only when the DB is positively healthy."""
+        return self._db_status() == "ok"
 
     def _quarantine_db_files(self):
         """Rename DB and its -wal/-shm to a timestamped .corrupt-* name."""
@@ -71,17 +81,22 @@ class PriceHistory:
                         pass
             except sqlite3.Error:
                 pass
-            # Re-check after checkpoint attempt
-            if not self._integrity_ok():
-                # Only quarantine if database still fails after checkpoint
-                # This avoids losing data during container restarts with WAL files
+            # Re-check after checkpoint attempt. Only a positively
+            # "corrupt" result quarantines — a "locked"/busy DB is left
+            # untouched so a transient lock during concurrent startup cannot
+            # wipe the products/purchases tables sharing this same file.
+            if self._db_status() == "corrupt":
                 self._quarantine_db_files()
 
         with sqlite3.connect(self.db_path) as conn:
             # Pragmas to improve reliability when app has concurrent read/write
             try:
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.execute("PRAGMA synchronous=NORMAL")
+                # TRUNCATE, not WAL: the data dir lives on an Unraid FUSE
+                # share, where WAL's shared-memory (-shm) locking is
+                # unreliable across processes and repeatedly corrupted this
+                # file. busy_timeout covers the contention TRUNCATE adds.
+                conn.execute("PRAGMA journal_mode=TRUNCATE")
+                conn.execute("PRAGMA synchronous=FULL")
                 conn.execute("PRAGMA foreign_keys=ON")
                 conn.execute("PRAGMA busy_timeout=5000")
             except sqlite3.Error:

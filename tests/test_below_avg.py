@@ -127,3 +127,46 @@ def test_below_avg_no_history_no_trigger(env, mocker):
         main()
 
     mock_send.assert_not_called()
+
+
+def test_below_avg_ignores_sub_one_percent_drop(env, mocker):
+    """A drop smaller than 1% (and over a cent) is noise, not a sale.
+
+    Averaging accumulates float error, so a flat price can compute as
+    fractionally below its own average and would otherwise alert forever.
+    """
+    url = "https://example.com/widget"
+    _write_csv(env["csv"], url)
+    _seed_history(env["db"], url, success_prices=[100.0, 100.0, 100.0], failed_count=0)
+
+    mock_extractor = mocker.patch("sale_monitor.cli.main.PriceExtractor")
+    mock_extractor.return_value.extract.return_value = _res(99.7)  # 0.3% below
+    mock_notifier = mocker.patch("sale_monitor.cli.main.NotificationManager")
+    mock_send = mock_notifier.return_value.send_sale_notification
+
+    with patch("sys.argv", ["cli", "--products-csv", env["csv"],
+                            "--state-file", env["state"],
+                            "--history-db", env["db"]]):
+        main()
+
+    mock_send.assert_not_called()
+
+
+def test_below_avg_fires_on_drop_beyond_threshold(env, mocker):
+    """A clear drop past the 1% floor still triggers."""
+    url = "https://example.com/widget"
+    _write_csv(env["csv"], url)
+    _seed_history(env["db"], url, success_prices=[100.0, 100.0, 100.0], failed_count=0)
+
+    mock_extractor = mocker.patch("sale_monitor.cli.main.PriceExtractor")
+    mock_extractor.return_value.extract.return_value = _res(95.0)
+    mock_notifier = mocker.patch("sale_monitor.cli.main.NotificationManager")
+    mock_send = mock_notifier.return_value.send_sale_notification
+
+    with patch("sys.argv", ["cli", "--products-csv", env["csv"],
+                            "--state-file", env["state"],
+                            "--history-db", env["db"]]):
+        main()
+
+    mock_send.assert_called_once()
+    assert mock_send.call_args.kwargs["triggered_by"] == "below_avg"

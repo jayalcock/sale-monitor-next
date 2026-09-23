@@ -265,3 +265,58 @@ def test_file_lock_acquire_release(tmp_path):
     assert lock.lock_fd is not None
     lock.release()
     assert lock.lock_fd is None
+
+
+# ── impersonation transport ──────────────────────────────────────────────
+
+def test_impersonation_strips_client_identity_headers():
+    """Our own User-Agent must not leak through the Chrome disguise.
+
+    A Chrome TLS fingerprint arriving with a ``SaleMonitor/1.0`` User-Agent
+    is refused by the bot managers this transport exists to get past, so the
+    identity headers are dropped while everything else survives.
+    """
+    from sale_monitor.services.http_safety import _headers_for_impersonation
+
+    out = _headers_for_impersonation({
+        'User-Agent': 'Mozilla/5.0 (compatible; SaleMonitor/1.0)',
+        'Connection': 'keep-alive',
+        'sec-ch-ua-platform': '"Linux"',
+        'Accept': 'text/html',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Sec-Fetch-Dest': 'document',
+    })
+
+    assert 'User-Agent' not in out
+    assert 'Connection' not in out          # illegal over HTTP/2
+    assert 'sec-ch-ua-platform' not in out  # curl_cffi sets its own
+    assert out == {
+        'Accept': 'text/html',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'Sec-Fetch-Dest': 'document',
+    }
+
+
+def test_impersonation_header_match_is_case_insensitive():
+    from sale_monitor.services.http_safety import _headers_for_impersonation
+
+    assert _headers_for_impersonation({'USER-AGENT': 'x', 'user-agent': 'y'}) == {}
+    assert _headers_for_impersonation(None) is None
+
+
+def test_safe_get_still_blocks_non_public_redirect_hops(monkeypatch):
+    """Swapping the transport must not weaken the per-hop SSRF check."""
+    from sale_monitor.services import http_safety
+
+    class Resp:
+        status_code = 302
+        headers = {'Location': 'http://169.254.169.254/latest/meta-data/'}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(http_safety, 'transport_get', lambda url, **kw: Resp())
+    monkeypatch.setattr(http_safety, 'is_public_url',
+                        lambda url: 'example.com' in url)
+
+    assert http_safety.safe_get('https://example.com/start') is None

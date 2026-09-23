@@ -48,7 +48,7 @@ mypy src
 **Layer structure:**
 - `domain/models.py` — Product dataclass
 - `services/` — Business logic: `price_check.py` (the shared extract→currency→convert→record pipeline used by CLI and web), `price_extractor.py` (fetch + CSS selector extraction, returns `ExtractionResult`), `auto_detector.py` (60+ hardcoded selectors for major retailers), `notifications.py` (SMTP with retry), `exchange_rates.py` (currency conversion), `webhooks.py` (Discord/Slack), `product_images.py` (image discovery/resize/cache + warmup), `http_safety.py` (SSRF-safe fetching for user-supplied URLs)
-- `storage/` — Persistence: `product_store.py` and `price_history.py` (SQLite with WAL mode; all timestamps and cutoffs are UTC ISO strings), `json_state.py` (transient cooldown state; use `mutate_state` for read-modify-write so concurrent writers don't clobber each other), `csv_products.py` (import/export), `config_store.py` (settings JSON — git-ignored because it can hold SMTP/webhook secrets), `migrations.py` (schema versioning), `file_lock.py` (fcntl-based)
+- `storage/` — Persistence: `product_store.py` and `price_history.py` (SQLite in TRUNCATE journal mode; all timestamps and cutoffs are UTC ISO strings), `json_state.py` (transient cooldown state; use `mutate_state` for read-modify-write so concurrent writers don't clobber each other), `csv_products.py` (import/export), `config_store.py` (settings JSON — git-ignored because it can hold SMTP/webhook secrets), `migrations.py` (schema versioning), `file_lock.py` (fcntl-based)
 - `web/routes/` — Blueprints: pages, products, history, alerts, compare, settings, health, images, purchases
 - `web/helpers.py` — mtime-cached state/product readers, pagination, alerts-cache invalidation
 - `web/auth.py` — Optional API key authentication (X-API-Key header only)
@@ -59,9 +59,20 @@ mypy src
 
 ## Key Design Decisions
 
-- SQLite WAL mode enables concurrent web reads + CLI writes
+- SQLite uses TRUNCATE journal mode, not WAL: the production data dir is an
+  Unraid FUSE share where WAL's `-shm` cross-process locking is unreliable and
+  repeatedly corrupted `history.db` (see the `data/*.corrupt-*` files).
+  `synchronous=FULL` + `busy_timeout=5000` cover the concurrency this gives up.
+- A failed `PRAGMA integrity_check` is classified before acting on it: only a
+  positively *corrupt* DB is quarantined, never a merely *locked* one — the
+  products and purchases tables share that file, so misreading a transient
+  startup lock as corruption used to wipe them.
 - Web app uses file mtime checks to avoid re-parsing state.json on every request
 - Price extraction tries user CSS selector first, then falls back to auto-detection
 - Currency detected from page (JSON-LD, meta tags, Shopify data), falls back to CSV value, then base currency config (default CAD)
 - Per-product alert rules: target, discount, any_change, price_drop, below_avg
 - Per-product notification channel overrides and cooldown settings
+- Notifications are gated on beating the last alerted price, which is checked
+  *before* cooldown. Once a product has alerted once, `notification_cooldown_hours`
+  only applies as a fallback when state holds no `last_notification_price`:
+  an unchanged price never re-alerts, however long the window has elapsed.

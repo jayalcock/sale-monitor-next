@@ -119,8 +119,14 @@ def test_cooldown_suppression_same_price(temp_env, mocker):
     mock_send.assert_not_called()
 
 
-def test_cooldown_expiry_sends_notification(temp_env, mocker):
-    """Test notification sent again after cooldown period expires."""
+def test_cooldown_expiry_requires_new_low(temp_env, mocker):
+    """An expired cooldown alone does not re-alert; the price must beat the last alert.
+
+    The better-price gate is checked before cooldown, so a price that merely
+    stays put never re-alerts no matter how long the window has elapsed —
+    otherwise persistent rules like below_avg would fire every 24h forever.
+    A genuine new low does alert.
+    """
     # Arrange
     write_csv(temp_env["csv_file"], [
         "Product A,https://example.com/a,100.0,,,true,24"
@@ -147,15 +153,26 @@ def test_cooldown_expiry_sends_notification(temp_env, mocker):
     assert mock_send.call_count == 1
     mock_send.reset_mock()
     
-    # Second run - 25 hours later (cooldown expired)
+    # Second run - 25 hours later (cooldown expired) at the SAME price
     with patch("sale_monitor.cli.main.datetime") as mock_dt:
         mock_dt.now.return_value = base_time + timedelta(hours=25)
         mock_dt.fromisoformat = datetime.fromisoformat
         with patch("sys.argv", ["cli", "--products-csv", temp_env["csv_file"], "--state-file", temp_env["state_file"], "--history-db", temp_env["history_db"]]):
             result = main()
-    
-    # Assert - notification sent again
+
+    # Assert - expired cooldown is not enough; the price did not improve
     assert result == 0
+    mock_send.assert_not_called()
+    mock_send.reset_mock()
+
+    # Third run - a genuine new low still alerts
+    mock_extractor.return_value.extract.return_value = _res(90.0)
+    with patch("sale_monitor.cli.main.datetime") as mock_dt:
+        mock_dt.now.return_value = base_time + timedelta(hours=26)
+        mock_dt.fromisoformat = datetime.fromisoformat
+        with patch("sys.argv", ["cli", "--products-csv", temp_env["csv_file"], "--state-file", temp_env["state_file"], "--history-db", temp_env["history_db"]]):
+            main()
+
     mock_send.assert_called_once()
 
 
@@ -239,15 +256,26 @@ def test_per_product_cooldown_from_csv(temp_env, mocker):
     mock_send.assert_not_called()
     mock_send.reset_mock()
     
-    # Third run - 65 minutes later (cooldown expired)
+    # Third run - 65 minutes later (1h cooldown expired) but price unchanged.
+    # The better-price gate outranks cooldown, so this stays silent.
     with patch("sale_monitor.cli.main.datetime") as mock_dt:
         mock_dt.now.return_value = base_time + timedelta(minutes=65)
         mock_dt.fromisoformat = datetime.fromisoformat
         with patch("sys.argv", ["cli", "--products-csv", temp_env["csv_file"], "--state-file", temp_env["state_file"], "--history-db", temp_env["history_db"]]):
             result = main()
-    
-    # Assert - notification sent after 1h cooldown expires
+
     assert result == 0
+    mock_send.assert_not_called()
+    mock_send.reset_mock()
+
+    # Fourth run - price improves, so the alert goes out
+    mock_extractor.return_value.extract.return_value = _res(90.0)
+    with patch("sale_monitor.cli.main.datetime") as mock_dt:
+        mock_dt.now.return_value = base_time + timedelta(minutes=70)
+        mock_dt.fromisoformat = datetime.fromisoformat
+        with patch("sys.argv", ["cli", "--products-csv", temp_env["csv_file"], "--state-file", temp_env["state_file"], "--history-db", temp_env["history_db"]]):
+            main()
+
     mock_send.assert_called_once()
 
 
@@ -305,3 +333,38 @@ def test_multiple_products_independent_cooldowns(temp_env, mocker):
     args, kwargs = mock_send.call_args
     assert kwargs["product_name"] == "Product A"
     assert kwargs["current_price"] == 85.0
+
+
+def test_cooldown_suppresses_when_no_recorded_alert_price(temp_env, mocker):
+    """Cooldown is the fallback when state has no last_notification_price.
+
+    State written by older versions (or hand-edited) can carry a send
+    timestamp with no price beside it.  The better-price gate has nothing to
+    compare against there, so plain cooldown suppression applies.
+    """
+    import json
+
+    write_csv(temp_env["csv_file"], [
+        "Product A,https://example.com/a,100.0,,,true,24"
+    ])
+    mock_extractor = mocker.patch("sale_monitor.cli.main.PriceExtractor")
+    mock_extractor.return_value.extract.return_value = _res(95.0)
+    mock_notifier = mocker.patch("sale_monitor.cli.main.NotificationManager")
+    mock_send = mock_notifier.return_value.send_sale_notification
+    mock_history = mocker.patch("sale_monitor.cli.main.PriceHistory")
+    mock_history.return_value.cleanup_old_records.return_value = 0
+
+    base_time = datetime(2025, 10, 30, 12, 0, 0)
+    # Sent one hour ago, but no price recorded alongside it.
+    with open(temp_env["state_file"], "w") as fh:
+        json.dump({"https://example.com/a": {
+            "last_notification_sent": (base_time - timedelta(hours=1)).isoformat(),
+        }}, fh)
+
+    with patch("sale_monitor.cli.main.datetime") as mock_dt:
+        mock_dt.now.return_value = base_time
+        mock_dt.fromisoformat = datetime.fromisoformat
+        with patch("sys.argv", ["cli", "--products-csv", temp_env["csv_file"], "--state-file", temp_env["state_file"], "--history-db", temp_env["history_db"]]):
+            assert main() == 0
+
+    mock_send.assert_not_called()

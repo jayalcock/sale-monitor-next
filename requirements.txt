@@ -3,6 +3,7 @@ brotli==1.1.0
 certifi==2025.10.5
 charset-normalizer==2.0.12
 click==8.3.0
+curl_cffi==0.16.3
 Flask==3.0.0
 Flask-Limiter==3.8.0
 gunicorn==21.2.0

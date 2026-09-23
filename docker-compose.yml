@@ -28,7 +28,13 @@ services:
       - STATE_FILE=/app/data/state.json
       - HISTORY_DB=/app/data/history.db
       - FLASK_DEBUG=0
+      # USER_AGENT is ignored while HTTP_IMPERSONATE is set: the impersonated
+      # browser supplies its own, and a mismatched one gives the disguise away.
       - USER_AGENT=${USER_AGENT:-Mozilla/5.0 (compatible; SaleMonitor/1.0)}
+      # Browser profile curl_cffi impersonates. Several retailers fingerprint
+      # the TLS handshake and serve a contentless "waiting room" page to plain
+      # Python clients. Set to empty to disable.
+      - HTTP_IMPERSONATE=${HTTP_IMPERSONATE:-chrome}
       - TIMEOUT=${TIMEOUT:-30}
       - MAX_RETRIES=${MAX_RETRIES:-3}
       # Product Discovery (disabled by default - can be slow)

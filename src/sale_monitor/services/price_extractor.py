@@ -64,14 +64,19 @@ class PriceExtractor:
         Extractors created for web-originated products route every fetch
         through ``safe_get`` so that a stored URL (or a redirect hop) that
         points at a non-public host is refused instead of fetched.
+
+        Both branches share the same transport, so the CLI monitor (which
+        trusts its own CSV/DB URLs and skips the SSRF checks) still gets the
+        browser impersonation that bot-managed retailers require.
         """
+        from sale_monitor.services.http_safety import safe_get, transport_get
         if self.require_public_urls:
-            from sale_monitor.services.http_safety import safe_get
             resp = safe_get(url, headers=dict(self.session.headers), timeout=timeout)
             if resp is None:
                 raise requests.RequestException(f"Blocked fetch of non-public URL: {url}")
             return resp
-        return self.session.get(url, timeout=timeout)
+        return transport_get(url, headers=dict(self.session.headers), timeout=timeout,
+                             allow_redirects=True, session=self.session)
 
     def extract_price(self, url: str, selector: str = "") -> Tuple[Optional[float], str]:
         """Extract price from a webpage using CSS selector or auto-detection.

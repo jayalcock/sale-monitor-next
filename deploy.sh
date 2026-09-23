@@ -3,6 +3,9 @@ set -euo pipefail
 
 APP_NAME="sale-monitor-next"
 SERVER="root@tower"
+# Deploy whatever tree this script lives in, so the copy you edited is the
+# copy that ships (this repo exists at more than one path locally).
+LOCAL_APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REMOTE_APP_DIR="/mnt/user/appdata/$APP_NAME"
 REMOTE_BACKUP_DIR="/mnt/user/Backups/${APP_NAME}_backups"
 TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
@@ -40,7 +43,7 @@ rsync -avz \
   --exclude 'data/images/' \
   --exclude 'data/products.csv' \
   --exclude 'data/config.json' \
-  /path/to/sale-monitor-next/ \
+  "$LOCAL_APP_DIR/" \
   "$SERVER:$REMOTE_APP_DIR/"
 
 echo "✅ Files synced"

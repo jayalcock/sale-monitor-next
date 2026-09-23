@@ -12,7 +12,11 @@ class PurchaseStore:
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
-        conn.execute("PRAGMA journal_mode=WAL")
+        # TRUNCATE, not WAL: the data dir lives on an Unraid FUSE
+        # share, where WAL's shared-memory (-shm) locking is
+        # unreliable across processes and repeatedly corrupted this
+        # file. busy_timeout covers the contention TRUNCATE adds.
+        conn.execute("PRAGMA journal_mode=TRUNCATE")
         conn.execute("PRAGMA busy_timeout=5000")
         conn.row_factory = sqlite3.Row
         return conn

@@ -91,7 +91,10 @@ def _evaluate_alert_rules(p, price, old_price, history):
                 ]
                 if prices_hist:
                     avg = sum(prices_hist) / len(prices_hist)
-                    if price < avg:
+                    # Require a meaningful drop (>=1% or one cent below the
+                    # average). A flat price can read as fractionally "below"
+                    # its own average from float accumulation error alone.
+                    if price < avg - max(0.01, avg * 0.01):
                         return "below_avg"
             except Exception:
                 pass
@@ -184,13 +187,18 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
             in_cooldown = _cooldown_active(now_dt, rec.get("last_notification_sent"), cooldown_hours)
             last_notified_price = rec.get("last_notification_price")
 
-            # Better-price gate: within the cooldown window, only re-notify if
-            # the price has dropped BELOW the price we last notified at. This
+            # Better-price gate: only re-notify if the price has dropped BELOW
+            # the price we last notified at — regardless of cooldown. This
             # stops spam from small fluctuations and from persistent rules like
-            # below_avg that are true on every check. A genuine new low still
-            # alerts immediately, even inside the cooldown window.
-            if in_cooldown and last_notified_price is not None and float(price) >= float(last_notified_price):
-                logging.info(f"{p.name}: notification suppressed (cooldown, no new low)")
+            # below_avg that stay true on every check; without it an unchanged
+            # price would re-alert every time the cooldown expires.
+            # A genuine new low still alerts immediately, even inside the window.
+            if last_notified_price is not None and float(price) >= float(last_notified_price):
+                logging.info(f"{p.name}: notification suppressed (no new low since last alert)")
+            elif in_cooldown and last_notified_price is None:
+                # We notified recently but have no recorded price to compare
+                # against — fall back to plain cooldown suppression.
+                logging.info(f"{p.name}: notification suppressed (cooldown)")
             else:
                 # Dispatch to every configured channel: email (if enabled) and
                 # all enabled webhooks. State timestamps advance only if a
