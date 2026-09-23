@@ -184,10 +184,10 @@ function normalizeUrl(u) {
         if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
             url.pathname = url.pathname.replace(/\/+$/, '');
         }
-        // Remove known tracking params only
-        const tracking = new Set(['gclid','fbclid','msclkid','utm_source','utm_medium','utm_campaign','utm_term','utm_content','_branch_match_id','sca_ref','ref','ref_']);
+        // Remove known tracking params only. Sourced from
+        // domain/tracking_params.py so this and manage.html cannot drift apart.
         for (const key of Array.from(url.searchParams.keys())) {
-            if (tracking.has(key.toLowerCase()) || key.toLowerCase().startsWith('utm_')) {
+            if (SM_IS_TRACKING_PARAM(key)) {
                 url.searchParams.delete(key);
             }
         }

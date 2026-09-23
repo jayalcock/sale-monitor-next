@@ -932,37 +932,28 @@ function getSimplifiedUrl(url) {
             }
         }
         
-        // General cleanup - remove common tracking parameters
-        const trackingParams = [
-            'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
-            'ref', 'ref_', 'referrer', 'source', 'srsltid', 'fbclid', 'gclid',
-            'mc_cid', 'mc_eid', '_ga', 'dib', 'dib_tag', 'crid', 'sprefix',
-            'qid', 'sr', 'keywords', 'ie', 'psc', 'pd_rd_i', 'pd_rd_r',
-            'pd_rd_w', 'pd_rd_wg', 'pf_rd_i', 'pf_rd_m', 'pf_rd_p',
-            'pf_rd_r', 'pf_rd_s', 'pf_rd_t'
-        ];
-        
-        // Remove tracking parameters from known e-commerce sites
-        const ecommerceSites = ['shopify', 'bigcommerce', 'woocommerce', 'magento'];
-        const isEcommerce = ecommerceSites.some(site => hostname.includes(site));
-        
-        if (isEcommerce || url.length > 150) {
-            const params = new URLSearchParams(urlObj.search);
-            let modified = false;
-            
-            trackingParams.forEach(param => {
-                if (params.has(param)) {
-                    params.delete(param);
-                    modified = true;
-                }
-            });
-            
-            if (modified) {
-                const newSearch = params.toString();
-                return urlObj.origin + urlObj.pathname + (newSearch ? '?' + newSearch : '');
+        // General cleanup - remove common tracking parameters. The set lives in
+        // domain/tracking_params.py so this and product_detail.html stay in step.
+        //
+        // Applied to every host, not just recognised storefronts or long URLs:
+        // the old gate missed tracking on any short URL from a site whose
+        // hostname doesn't name its platform (patagonia.ca, ui.com, steedcycles),
+        // which is most of them.
+        const params = new URLSearchParams(urlObj.search);
+        let modified = false;
+
+        Array.from(params.keys()).forEach(param => {
+            if (SM_IS_TRACKING_PARAM(param)) {
+                params.delete(param);
+                modified = true;
             }
+        });
+
+        if (modified) {
+            const newSearch = params.toString();
+            return urlObj.origin + urlObj.pathname + (newSearch ? '?' + newSearch : '');
         }
-        
+
         return url;
     } catch (e) {
         return url;

@@ -285,6 +285,25 @@
     <div id="sm-toast-stack" class="sm-toast-stack"></div>
     
     <script>
+        // Canonical tracking-parameter test, shared by every page that cleans
+        // or normalizes a product URL. The values come from
+        // domain/tracking_params.py via the inject_tracking_params context
+        // processor — two templates previously kept their own hardcoded lists
+        // and had drifted apart, so neither stripped Google's gbraid/gad_*.
+        //
+        // Params that select a product or its price (dwvar_*, variant,
+        // country, currency, pid) are deliberately absent and must stay so:
+        // stripping them changes which item, or which price, the page shows.
+        const SM_TRACKING_PARAMS = new Set({{ tracking_params | tojson }});
+        const SM_TRACKING_PREFIXES = {{ tracking_prefixes | tojson }};
+        function SM_IS_TRACKING_PARAM(name) {
+            const key = String(name || '').toLowerCase();
+            return SM_TRACKING_PARAMS.has(key)
+                || SM_TRACKING_PREFIXES.some(p => key.startsWith(p));
+        }
+    </script>
+
+    <script>
         // Mobile menu toggle with slide animation
         const menuButton = document.getElementById('mobile-menu-button');
         const mobileMenu = document.getElementById('mobile-menu');

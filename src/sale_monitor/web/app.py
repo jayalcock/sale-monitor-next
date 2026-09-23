@@ -120,6 +120,22 @@ def create_app():
             )
         return response
 
+    # --------------- Template globals ---------------
+    @flask_app.context_processor
+    def inject_tracking_params():
+        """Expose the canonical tracking-param set to the URL-cleaning JS.
+
+        Two templates strip tracking parameters and used to carry separate
+        hardcoded lists that had drifted apart; sourcing both from
+        ``domain.tracking_params`` keeps them from diverging again.
+        """
+        from sale_monitor.domain.tracking_params import (TRACKING_PARAMS,
+                                                         TRACKING_PREFIXES)
+        return {
+            'tracking_params': sorted(TRACKING_PARAMS),
+            'tracking_prefixes': list(TRACKING_PREFIXES),
+        }
+
     # --------------- Blueprints ---------------
     from sale_monitor.web.routes import (alerts, compare, health, history,
                                          images, pages, products, purchases,
