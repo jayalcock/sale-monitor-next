@@ -24,10 +24,10 @@ ssh "$SERVER" "mkdir -p '$REMOTE_BACKUP_DIR' && \
 
 echo "✅ Backup created: ${REMOTE_BACKUP_DIR}/code_${TIMESTAMP}.tar.gz"
 
-echo "🧹 Pruning old backups (keeping last 5)..."
+echo "🧹 Pruning old code backups (keeping last 5; data_predeploy_* untouched)..."
 ssh "$SERVER" "
   cd '$REMOTE_BACKUP_DIR' && \
-  ls -1t | tail -n +6 | xargs -r rm -f
+  ls -1t code_*.tar.gz 2>/dev/null | tail -n +6 | xargs -r rm -f
 "
 echo "✅ Old backups pruned"
 
