@@ -136,3 +136,16 @@ def test_page_scripts_load_after_the_shared_one():
         extra = html.partition("{% block extra_scripts %}")[2]
         for tag in re.findall(r"asset\('js/[^']+'\)", html):
             assert tag in extra, f"{tpl.name}: {tag} is outside extra_scripts"
+
+
+@pytest.mark.parametrize("threshold,shown", [(None, "N/A"), (15, "15%")])
+def test_product_page_discount_threshold(threshold, shown):
+    p = json.dumps({"name": "P", "url": "https://a.com/p", "current_price": 5,
+                    "currency": "CAD", "discount_threshold": threshold, "enabled": True})
+    got = run(f"""
+      load('app.js'); load('product-detail.js'); ctx.setupNavigation = () => {{}};
+      reply = async u => ({{ok: true, json: async () => u.includes('/api/products') ? [{p}] : [],
+                           headers: {{get: () => ''}}}});
+      ctx.loadProductInfo('https://a.com/p');
+      settle().then(() => out(els['current-status']?.innerHTML || ''));""")
+    assert f"Discount Threshold:</strong> {shown}</p>" in got
