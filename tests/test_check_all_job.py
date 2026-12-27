@@ -245,3 +245,72 @@ class TestJobStoreIsShared:
         assert store.cleanup(keep_hours=24) == 1
         assert store.get("old") is None
         assert store.get("recent") is not None
+
+
+class TestSweepResilience:
+    @patch("sale_monitor.services.price_extractor.PriceExtractor.extract_price",
+           return_value=(5.0, "manual"))
+    def test_a_failed_progress_write_keeps_the_results(self, _m, tmp_path):
+        import sqlite3
+
+        app, client = make_client(tmp_path)
+        add_products(client, 3)
+        jobs = app.config["_JOB_STORE"]
+        real, calls = jobs.heartbeat, []
+
+        def flaky(*a, **kw):
+            calls.append(1)
+            if len(calls) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return real(*a, **kw)
+
+        with patch.object(jobs, "heartbeat", side_effect=flaky):
+            final = drain(client, client.post("/api/products/check-all").get_json())
+        assert final["status"] == "done"
+        assert final["updated"] == 3
+        items = client.get("/api/products").get_json()["items"]
+        assert all(p["current_price"] == 5.0 for p in items)
+
+    @patch("sale_monitor.services.price_extractor.PriceExtractor.extract_price",
+           return_value=(5.0, "manual"))
+    def test_invalid_urls_stay_in_the_failed_count(self, _m, tmp_path):
+        from sale_monitor.domain.models import Product
+
+        app, client = make_client(tmp_path)
+        add_products(client, 3)
+        for i in range(2):
+            app.config["PRODUCT_STORE"].add(Product(f"Bad{i}", f"ftp://bad/{i}", ""))
+        body = client.post("/api/products/check-all").get_json()
+        assert body["total"] == 5
+        final = drain(client, body)
+        assert (final["completed"], final["updated"], final["failed"]) == (5, 3, 2)
+
+    def test_simultaneous_starts_create_one_job(self, tmp_path):
+        db = str(tmp_path / "h.db")
+        stores = [JobStore(db) for _ in range(6)]
+        barrier = threading.Barrier(6)
+        out = []
+
+        def start(i):
+            barrier.wait()
+            out.append(stores[i].create_if_idle(f"j{i}", "check_all", total=1))
+
+        threads = [threading.Thread(target=start, args=(i,)) for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert len(out) == 6
+        assert sum(created for _job, created in out) == 1
+        assert len({job["id"] for job, _created in out}) == 1
+
+    def test_a_dead_job_does_not_block_a_new_one(self, tmp_path):
+        from sale_monitor.storage import sqlite_util
+
+        db = str(tmp_path / "h.db")
+        store = JobStore(db)
+        store.create("dead", "check_all")
+        with sqlite_util.connection(db) as conn:
+            conn.execute("UPDATE jobs SET heartbeat_at = '2020-01-01T00:00:00+00:00'")
+        assert store.create_if_idle("new", "check_all")[1] is True
+        assert store.get("dead")["status"] == "stalled"

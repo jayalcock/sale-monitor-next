@@ -576,11 +576,59 @@ class PriceHistory:
             if conn is not None:
                 conn.close()
 
+    #: A DB holding less than this share of the last backup's history rows
+    #: is treated as damaged rather than merely trimmed by retention.
+    BACKUP_MIN_ROW_RATIO = 0.2
+
+    @staticmethod
+    def _content_counts(db_path: str) -> Optional[Tuple[int, int]]:
+        """(history rows, products) in *db_path*, or None if unreadable."""
+        try:
+            with sqlite_util.connection(db_path) as conn:
+                rows = conn.execute("SELECT COUNT(*) FROM price_history").fetchone()[0]
+                has_products = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='products'"
+                ).fetchone()
+                products = (conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+                            if has_products else 0)
+            return int(rows), int(products)
+        except sqlite3.Error:
+            return None
+
+    def _lost_data_since(self, backups: List[Path]) -> bool:
+        """True if this DB looks wiped compared with the newest usable backup.
+
+        A corrupt DB is quarantined and replaced by an empty one before
+        maintenance runs.  Backing that up would overwrite the day's good
+        copy, and rotation would then drop the older ones.
+        """
+        for backup in reversed(backups):
+            previous = self._content_counts(str(backup))
+            if previous is None:
+                continue
+            current = self._content_counts(self.db_path)
+            if current is None:
+                logger.error("Backup skipped: %s could not be read", self.db_path)
+                return True
+            if (current[0] < previous[0] * self.BACKUP_MIN_ROW_RATIO
+                    or (previous[1] > 0 and current[1] == 0)):
+                logger.error(
+                    "Backup skipped: %s has %d history rows and %d products, but "
+                    "backup %s has %d and %d. Existing backups were kept. If the "
+                    "drop is intentional, move the old backups away.",
+                    self.db_path, *current, backup, *previous)
+                return True
+            return False
+        return False
+
     def backup_rotating(self, backup_dir: str, keep: int = 7) -> Optional[str]:
         """Take a dated backup and prune all but the *keep* most recent.
 
         One file per UTC day, so calling this every cycle is cheap: the
         day's copy is simply rewritten. Returns the backup path, or None.
+
+        Existing backups are left alone when the DB appears to have lost
+        its data (see ``_lost_data_since``).
         """
         if keep <= 0:
             return None
@@ -588,6 +636,8 @@ class PriceHistory:
         stem = Path(self.db_path).stem
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
         dest = directory / f"{stem}-{stamp}.db"
+        if self._lost_data_since(sorted(directory.glob(f"{stem}-*.db"))):
+            return None
         if not self.backup_to(str(dest)):
             return None
 

@@ -167,7 +167,7 @@ function formatPriceCell(product) {
     if (price === null || price === undefined) {
         return '<span class="text-gray-500">N/A</span>';
     }
-    const native = `$${parseFloat(price).toFixed(2)} ${currency}`;
+    const native = `$${parseFloat(price).toFixed(2)} ${escapeHtml(currency)}`;
     const approx = (priceInBase != null && baseCur && baseCur !== currency)
         ? ` <span class="text-gray-500">(~$${parseFloat(priceInBase).toFixed(2)} ${baseCur})</span>`
         : '';
@@ -212,7 +212,7 @@ function renderProductCard(product) {
     const merchant = getMerchant(product);
 
     return `
-        <div class="col" data-product-name="${product.name.toLowerCase()}" 
+        <div class="col" data-product-name="${escapeAttr(product.name.toLowerCase())}" 
              data-product-url="${encodeURIComponent(product.url)}"
              data-status="${product.enabled ? 'enabled' : 'disabled'}" 
              data-alert="${status}"
@@ -228,16 +228,16 @@ function renderProductCard(product) {
                 </div>
                 <div class="p-4 flex flex-col flex-grow">
                     <h5 class="text-lg font-semibold mb-2">
-                        <a href="${historyUrl}" class="text-white hover:text-primary-400">${product.name}</a>
+                        <a href="${historyUrl}" class="text-white hover:text-primary-400">${escapeHtml(product.name)}</a>
                     </h5>
-                    <a href="${product.url}" target="_blank" class="text-primary-400 hover:text-primary-300 text-sm mb-1" style="text-decoration: underline;">${merchant}</a>
+                    <a href="${escapeAttr(product.url)}" target="_blank" class="text-primary-400 hover:text-primary-300 text-sm mb-1" style="text-decoration: underline;">${merchant}</a>
                     ${(() => {
                         const sug = SUGGESTED_PAIRS[product.url];
                         if (sug && sug.length > 0 && !URL_TO_GROUP[product.url]) {
                             const p2 = sug[0];
                             const m2 = getMerchant(p2);
                             const lbl = p2.group_key ? `Add to ${m2} group` : `Link with ${m2}`;
-                            return `<button class="inline-flex items-center gap-1 text-xs px-2 py-0.5 mb-2 rounded-full bg-yellow-900/40 border border-yellow-700/50 text-yellow-300 hover:bg-yellow-800/60" onclick="event.preventDefault(); linkFromDashboard('${product.url.replace(/'/g,"\\'")}', '${p2.url.replace(/'/g,"\\'")}')"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-1.102-4.899a4 4 0 015.656 0l4 4a4 4 0 01-5.656 5.656l-1.1-1.1"></path></svg> ${lbl}</button>`;
+                            return `<button class="inline-flex items-center gap-1 text-xs px-2 py-0.5 mb-2 rounded-full bg-yellow-900/40 border border-yellow-700/50 text-yellow-300 hover:bg-yellow-800/60" onclick="event.preventDefault(); linkFromDashboard(${jsArg(product.url)}, ${jsArg(p2.url)})"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-1.102-4.899a4 4 0 015.656 0l4 4a4 4 0 01-5.656 5.656l-1.1-1.1"></path></svg> ${lbl}</button>`;
                         }
                         return '';
                     })()}
@@ -249,10 +249,10 @@ function renderProductCard(product) {
                         ${renderTagPills(product.tags)}
                     </div>
                     <div class="mt-auto flex flex-col gap-2">
-                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-primary-600 text-sm font-medium rounded-md text-primary-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-primary-500" onclick="checkPrice('${product.url}', this)">🔄 Check Price</button>
+                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-primary-600 text-sm font-medium rounded-md text-primary-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-primary-500" onclick="checkPrice(${jsArg(product.url)}, this)">🔄 Check Price</button>
                         <a href="${googleShoppingUrl(product)}" target="_blank" rel="noopener" class="w-full inline-flex justify-center items-center px-4 py-2 border border-gray-600 text-sm font-medium rounded-md text-gray-300 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-gray-500">🔍 Find Elsewhere</a>
-                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-green-600 text-sm font-medium rounded-md text-green-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-green-500" onclick="markPurchased('${product.url}', '${product.name.replace(/'/g, "\\'")}', ${product.current_price || 'null'}, '${product.currency || 'CAD'}')">💰 Purchased</button>
-                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-red-600 text-sm font-medium rounded-md text-red-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-red-500" onclick="deleteProduct('${product.url}', '${product.name.replace(/'/g, "\\'")}')">🗑️ Delete</button>
+                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-green-600 text-sm font-medium rounded-md text-green-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-green-500" onclick="markPurchased(${jsArg(product.url)}, ${jsArg(product.name)}, ${product.current_price || 'null'}, ${jsArg(product.currency || 'CAD')})">💰 Purchased</button>
+                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-red-600 text-sm font-medium rounded-md text-red-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-red-500" onclick="deleteProduct(${jsArg(product.url)}, ${jsArg(product.name)})">🗑️ Delete</button>
                     </div>
                 </div>
             </div>
@@ -269,16 +269,16 @@ function renderGroupCard(group) {
     const lowestStr = m.lowest ? formatBasePrice(m.lowest._pb) : '<span class="text-gray-500">N/A</span>';
     const vendorBadge = `<span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-800">${(group.items||[]).length} vendors</span>`;
     const savingsBadge = m.spread > 0 ? ` <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-900 text-green-200">Save $${m.spread.toFixed(2)}</span>` : '';
-    const escapedKey = escapeHtml(group.group_key).replace(/'/g, "\\'");
-    const escapedGroupName = escapeHtml(String(groupName)).replace(/'/g, "\\'");
-    const buyName = (bestItem.name || groupName).replace(/'/g, "\\'");
+    const keyArg = jsArg(group.group_key);
+    const groupNameArg = jsArg(groupName);
+    const buyNameArg = jsArg(bestItem.name || groupName);
     const buyPrice = bestItem.current_price || bestItem._pb || 'null';
     const buyCurrency = bestItem.currency || 'CAD';
     const googleQuery = encodeURIComponent(groupName);
-    const merchantList = (group.items || []).map(it => `<a href="${it.url}" target="_blank" class="text-primary-400 hover:text-primary-300 underline">${getMerchant(it)}</a>`).join(', ');
+    const merchantList = (group.items || []).map(it => `<a href="${escapeAttr(it.url)}" target="_blank" class="text-primary-400 hover:text-primary-300 underline">${getMerchant(it)}</a>`).join(', ');
 
     return `
-        <div class="col" data-product-name="${escapeHtml(String(groupName)).toLowerCase()}"
+        <div class="col" data-product-name="${escapeAttr(String(groupName).toLowerCase())}"
              data-product-url="${encodeURIComponent(primaryUrl)}"
              data-status="enabled"
              data-alert="normal"
@@ -303,10 +303,10 @@ function renderGroupCard(group) {
                         ${vendorBadge}${savingsBadge}
                     </div>
                     <div class="mt-auto flex flex-col gap-2">
-                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-primary-600 text-sm font-medium rounded-md text-primary-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-primary-500" onclick="checkGroupPrices(this, '${escapedKey}')">🔄 Check All</button>
+                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-primary-600 text-sm font-medium rounded-md text-primary-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-primary-500" onclick="checkGroupPrices(this, ${keyArg})">🔄 Check All</button>
                         <a href="https://www.google.com/search?tbm=shop&q=${googleQuery}" target="_blank" rel="noopener" class="w-full inline-flex justify-center items-center px-4 py-2 border border-gray-600 text-sm font-medium rounded-md text-gray-300 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-gray-500">🔍 Find Elsewhere</a>
-                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-green-600 text-sm font-medium rounded-md text-green-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-green-500" onclick="markPurchased('${primaryUrl}', '${buyName}', ${buyPrice}, '${buyCurrency}')">💰 Purchased</button>
-                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-red-600 text-sm font-medium rounded-md text-red-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-red-500" onclick="deleteGroup('${escapedKey}', '${escapedGroupName}')">🗑️ Delete</button>
+                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-green-600 text-sm font-medium rounded-md text-green-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-green-500" onclick="markPurchased(${jsArg(primaryUrl)}, ${buyNameArg}, ${buyPrice}, ${jsArg(buyCurrency)})">💰 Purchased</button>
+                        <button class="w-full inline-flex justify-center items-center px-4 py-2 border border-red-600 text-sm font-medium rounded-md text-red-400 bg-gray-900 hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-red-500" onclick="deleteGroup(${keyArg}, ${groupNameArg})">🗑️ Delete</button>
                     </div>
                 </div>
             </div>
@@ -425,8 +425,8 @@ function renderProductRow(product) {
     if (suggestions && suggestions.length > 0 && !URL_TO_GROUP[product.url]) {
         const partner = suggestions[0];
         const partnerMerchant = getMerchant(partner);
-        const escapedUrlA = product.url.replace(/'/g, "\\'");
-        const escapedUrlB = partner.url.replace(/'/g, "\\'");
+        const urlArgA = jsArg(product.url);
+        const urlArgB = jsArg(partner.url);
         const label = partner.group_key ? `Add to ${partnerMerchant} group` : `Link with ${partnerMerchant}`;
         const title = partner.group_key
             ? `Same product already tracked at ${partnerMerchant} — click to add to existing group`
@@ -434,7 +434,7 @@ function renderProductRow(product) {
         suggestHtml = `
             <div class="mt-1">
                 <button class="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-yellow-900/40 border border-yellow-700/50 text-yellow-300 hover:bg-yellow-800/60"
-                        onclick="event.preventDefault(); linkFromDashboard('${escapedUrlA}', '${escapedUrlB}')"
+                        onclick="event.preventDefault(); linkFromDashboard(${urlArgA}, ${urlArgB})"
                         title="${title}">
                     <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-1.102-4.899a4 4 0 015.656 0l4 4a4 4 0 01-5.656 5.656l-1.1-1.1"></path></svg>
                     ${label}
@@ -443,14 +443,14 @@ function renderProductRow(product) {
     }
 
     return `
-        <tr data-product-name="${product.name.toLowerCase()}"
+        <tr data-product-name="${escapeAttr(product.name.toLowerCase())}"
             data-status="${product.enabled ? 'enabled' : 'disabled'}"
             data-alert="${status}"
             data-price="${product.current_price || 0}"
             data-merchant="${merchant.toLowerCase()}"
             class="hover:bg-gray-700">
-            <td class="px-6 py-4 whitespace-normal break-words align-top min-w-[160px]"><a href="${historyUrl}" class="text-primary-400 hover:text-primary-300 font-medium">${product.name}</a>${suggestHtml}</td>
-            <td class="px-6 py-4 whitespace-normal break-all align-top"><a href="${product.url}" target="_blank" class="text-gray-400 hover:text-gray-300 underline">${merchant}</a></td>
+            <td class="px-6 py-4 whitespace-normal break-words align-top min-w-[160px]"><a href="${historyUrl}" class="text-primary-400 hover:text-primary-300 font-medium">${escapeHtml(product.name)}</a>${suggestHtml}</td>
+            <td class="px-6 py-4 whitespace-normal break-all align-top"><a href="${escapeAttr(product.url)}" target="_blank" class="text-gray-400 hover:text-gray-300 underline">${merchant}</a></td>
             <td class="px-6 py-4 whitespace-nowrap text-sm text-white align-top">${formatPriceCell(product)}${(() => { const d = getDiscountPercent(product); return d ? ` <span class="discount-badge">${d}% off</span>` : ''; })()}</td>
             <td class="px-6 py-4 whitespace-nowrap align-top"><canvas class="sparkline" data-url="${encodeURIComponent(product.url)}" width="80" height="30"></canvas></td>
             <td class="px-6 py-4 whitespace-normal align-top text-sm">
@@ -458,10 +458,10 @@ function renderProductRow(product) {
             </td>
             <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium align-top">
                 <div class="inline-flex rounded-md shadow-sm" role="group">
-                    <button class="inline-flex items-center px-3 py-2 border border-primary-600 text-sm font-medium rounded-l-md text-primary-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-primary-500" onclick="checkPrice('${product.url}', this)">🔄 Check</button>
+                    <button class="inline-flex items-center px-3 py-2 border border-primary-600 text-sm font-medium rounded-l-md text-primary-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-primary-500" onclick="checkPrice(${jsArg(product.url)}, this)">🔄 Check</button>
                     <a href="${googleShoppingUrl(product)}" target="_blank" rel="noopener" class="inline-flex items-center px-3 py-2 border border-gray-600 border-l-0 text-sm font-medium text-gray-300 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-gray-500">🔍 Find</a>
-                    <button class="inline-flex items-center px-3 py-2 border border-green-600 border-l-0 text-sm font-medium text-green-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-green-500" onclick="markPurchased('${product.url}', '${product.name.replace(/'/g, "\\'")}', ${product.current_price || 'null'}, '${product.currency || 'CAD'}')">💰 Buy</button>
-                    <button class="inline-flex items-center px-3 py-2 border border-red-600 border-l-0 text-sm font-medium rounded-r-md text-red-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-red-500" onclick="deleteProduct('${product.url}', '${product.name.replace(/'/g, "\\'")}')">🗑️ Delete</button>
+                    <button class="inline-flex items-center px-3 py-2 border border-green-600 border-l-0 text-sm font-medium text-green-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-green-500" onclick="markPurchased(${jsArg(product.url)}, ${jsArg(product.name)}, ${product.current_price || 'null'}, ${jsArg(product.currency || 'CAD')})">💰 Buy</button>
+                    <button class="inline-flex items-center px-3 py-2 border border-red-600 border-l-0 text-sm font-medium rounded-r-md text-red-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-red-500" onclick="deleteProduct(${jsArg(product.url)}, ${jsArg(product.name)})">🗑️ Delete</button>
                 </div>
             </td>
         </tr>
@@ -1687,16 +1687,16 @@ function renderGroupParentRow(group) {
     const nameLink = primaryUrl 
         ? `<a href="/product/detail?group_key=${encodeURIComponent(group.group_key)}&url=${encodeURIComponent(primaryUrl)}" class="text-primary-300 font-medium hover:text-primary-200">${escapeHtml(String(groupName))}</a>`
         : `<span class="text-primary-300 font-medium">${escapeHtml(String(groupName))}</span>`;
-    const escapedKey = escapeHtml(group.group_key).replace(/'/g, "\\'");
+    const keyArg = jsArg(group.group_key);
     const googleQuery = encodeURIComponent(groupName);
     const bestItem = m.lowest || (group.items && group.items[0]) || {};
-    const buyName = (bestItem.name || groupName).replace(/'/g, "\\'");
+    const buyNameArg = jsArg(bestItem.name || groupName);
     const buyPrice = bestItem.current_price || bestItem._pb || 'null';
     const buyCurrency = bestItem.currency || 'CAD';
     const buyUrl = bestItem.url || '';
-    const escapedGroupName = escapeHtml(String(groupName)).replace(/'/g, "\\'");
+    const groupNameArg = jsArg(groupName);
     return `
-        <tr data-product-name="${escapeHtml(String(groupName)).toLowerCase()}"
+        <tr data-product-name="${escapeAttr(String(groupName).toLowerCase())}"
             data-status="enabled" data-alert="normal" data-price="${m.lowest ? m.lowest._pb : 0}" data-merchant="group" class="hover:bg-gray-700">
             <td class="px-6 py-4 whitespace-normal break-words align-top min-w-[160px]">${toggleBtn}${nameLink}</td>
             <td class="px-6 py-4 whitespace-normal break-all align-top"><span class="text-gray-400">Competitive Group</span></td>
@@ -1705,10 +1705,10 @@ function renderGroupParentRow(group) {
             <td class="px-6 py-4 whitespace-normal align-top text-sm"><div class="flex gap-2 flex-wrap">${statusBadge}</div></td>
             <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium align-top">
                 <div class="inline-flex rounded-md shadow-sm" role="group">
-                    <button class="inline-flex items-center px-3 py-2 border border-primary-600 text-sm font-medium rounded-l-md text-primary-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-primary-500" onclick="checkGroupPrices(this, '${escapedKey}')">🔄 Check All</button>
+                    <button class="inline-flex items-center px-3 py-2 border border-primary-600 text-sm font-medium rounded-l-md text-primary-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-primary-500" onclick="checkGroupPrices(this, ${keyArg})">🔄 Check All</button>
                     <a href="https://www.google.com/search?tbm=shop&q=${googleQuery}" target="_blank" rel="noopener" class="inline-flex items-center px-3 py-2 border border-gray-600 border-l-0 text-sm font-medium text-gray-300 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-gray-500">🔍 Find</a>
-                    <button class="inline-flex items-center px-3 py-2 border border-green-600 border-l-0 text-sm font-medium text-green-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-green-500" onclick="markPurchased('${buyUrl}', '${buyName}', ${buyPrice}, '${buyCurrency}')">💰 Buy</button>
-                    <button class="inline-flex items-center px-3 py-2 border border-red-600 border-l-0 text-sm font-medium rounded-r-md text-red-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-red-500" onclick="deleteGroup('${escapedKey}', '${escapedGroupName}')">🗑️ Delete</button>
+                    <button class="inline-flex items-center px-3 py-2 border border-green-600 border-l-0 text-sm font-medium text-green-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-green-500" onclick="markPurchased(${jsArg(buyUrl)}, ${buyNameArg}, ${buyPrice}, ${jsArg(buyCurrency)})">💰 Buy</button>
+                    <button class="inline-flex items-center px-3 py-2 border border-red-600 border-l-0 text-sm font-medium rounded-r-md text-red-400 bg-gray-900 hover:bg-gray-700 focus:z-10 focus:outline-none focus:ring-1 focus:ring-red-500" onclick="deleteGroup(${keyArg}, ${groupNameArg})">🗑️ Delete</button>
                 </div>
             </td>
         </tr>
@@ -1750,13 +1750,13 @@ function renderGroupChildRow(it, idx, arr) {
     }
     return `
         <tr class="hover:bg-gray-800">
-            <td class="px-4 py-2"><a href="${it.url}" target="_blank" class="text-primary-400 underline">${merchant}</a></td>
+            <td class="px-4 py-2"><a href="${escapeAttr(it.url)}" target="_blank" class="text-primary-400 underline">${merchant}</a></td>
             <td class="px-4 py-2 text-white">${priceHtml}${diffHtml}</td>
             <td class="px-4 py-2 text-right">
                 <div class="inline-flex rounded-md shadow-sm" role="group">
-                    <button class="inline-flex items-center px-3 py-1 border border-primary-600 text-sm font-medium rounded-l-md text-primary-400 bg-gray-900 hover:bg-gray-700" onclick="checkPrice('${it.url}', this)">🔄 Check</button>
-                    <button class="inline-flex items-center px-3 py-1 border border-green-600 border-l-0 text-sm font-medium text-green-400 bg-gray-900 hover:bg-gray-700" onclick="markPurchased('${it.url}', '${(it.name || 'Product').replace(/'/g, "\\'")}', ${it.current_price || 'null'}, '${it.currency || 'CAD'}')">💰 Buy</button>
-                    <button class="inline-flex items-center px-3 py-1 border border-red-600 border-l-0 text-sm font-medium rounded-r-md text-red-400 bg-gray-900 hover:bg-gray-700" onclick="deleteProduct('${it.url}', '${(it.name || 'Product').replace(/'/g, "\\'")}')">🗑️ Delete</button>
+                    <button class="inline-flex items-center px-3 py-1 border border-primary-600 text-sm font-medium rounded-l-md text-primary-400 bg-gray-900 hover:bg-gray-700" onclick="checkPrice(${jsArg(it.url)}, this)">🔄 Check</button>
+                    <button class="inline-flex items-center px-3 py-1 border border-green-600 border-l-0 text-sm font-medium text-green-400 bg-gray-900 hover:bg-gray-700" onclick="markPurchased(${jsArg(it.url)}, ${jsArg(it.name || 'Product')}, ${it.current_price || 'null'}, ${jsArg(it.currency || 'CAD')})">💰 Buy</button>
+                    <button class="inline-flex items-center px-3 py-1 border border-red-600 border-l-0 text-sm font-medium rounded-r-md text-red-400 bg-gray-900 hover:bg-gray-700" onclick="deleteProduct(${jsArg(it.url)}, ${jsArg(it.name || 'Product')})">🗑️ Delete</button>
                 </div>
             </td>
         </tr>
@@ -1858,6 +1858,7 @@ window.addEventListener('beforeunload', () => {
 // past the gunicorn worker timeout), so the button starts it and then polls.
 
 const CHECK_ALL_POLL_MS = 2000;
+const CHECK_ALL_MAX_POLL_FAILURES = 30;  // about a minute
 let checkAllPoller = null;
 
 function setUpdateAllProgress(btn, job) {
@@ -1876,12 +1877,18 @@ function finishCheckAll(btn, original) {
 
 function pollCheckAll(btn, jobId, original) {
     if (checkAllPoller) clearInterval(checkAllPoller);
+    let failures = 0;  // in a row
     checkAllPoller = setInterval(() => {
         fetch(`/api/products/check-all/status?job=${encodeURIComponent(jobId)}`)
-            .then(r => r.json())
+            .then(r => {
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                return r.json();
+            })
             .then(job => {
-                if (!job || job.status === 'running') {
-                    if (job) setUpdateAllProgress(btn, job);
+                if (!job || !job.status) throw new Error('no job status in the response');
+                failures = 0;
+                if (job.status === 'running') {
+                    setUpdateAllProgress(btn, job);
                     return;
                 }
                 finishCheckAll(btn, original);
@@ -1894,11 +1901,18 @@ function pollCheckAll(btn, jobId, original) {
                 } else if (job.status === 'error') {
                     showError(job.error || 'Failed to update all');
                     doFullRefresh();
+                } else {  // 'idle': the server no longer has this job
+                    showInfo('The update is no longer running.');
+                    doFullRefresh();
                 }
             })
             .catch(err => {
                 // A transient poll failure shouldn't abandon a running job.
                 console.error('check-all poll failed:', err);
+                if (++failures === CHECK_ALL_MAX_POLL_FAILURES) {
+                    finishCheckAll(btn, original);
+                    showError('Lost contact with the server; the update may still be running.');
+                }
             });
     }, CHECK_ALL_POLL_MS);
 }

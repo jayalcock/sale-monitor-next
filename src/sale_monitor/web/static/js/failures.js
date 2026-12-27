@@ -23,7 +23,7 @@ function renderFailureRow(failure) {
         <tr>
             <td class="px-6 py-4 whitespace-nowrap">
                 <div class="text-sm font-medium text-white">
-                    <a href="/product/detail?url=${encodeURIComponent(failure.url)}" class="hover:text-primary-400">${failure.name}</a>
+                    <a href="/product/detail?url=${encodeURIComponent(failure.url)}" class="hover:text-primary-400">${escapeHtml(failure.name)}</a>
                 </div>
                 ${currentPrice}
             </td>
@@ -44,7 +44,7 @@ function renderFailureRow(failure) {
                 ${timeAgo(failure.last_failure)}
             </td>
             <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                <button onclick="retryProduct('${failure.url}', this)" class="inline-flex items-center px-2.5 py-1.5 rounded-md text-xs font-medium bg-primary-600 hover:bg-primary-700 text-white mr-2">
+                <button onclick="retryProduct(${jsArg(failure.url)}, this)" class="inline-flex items-center px-2.5 py-1.5 rounded-md text-xs font-medium bg-primary-600 hover:bg-primary-700 text-white mr-2">
                     🔄 Retry
                 </button>
                 <a href="/manage" class="inline-flex items-center px-2.5 py-1.5 rounded-md text-xs font-medium bg-yellow-500 hover:bg-yellow-400 text-gray-900">

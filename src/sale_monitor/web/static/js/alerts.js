@@ -44,7 +44,7 @@ function renderAlert(alert) {
     } else {
         actionButtons = `
             <a href="/product/detail?url=${encodeURIComponent(alert.url)}" class="inline-flex items-center px-2.5 py-1.5 rounded-md text-xs font-medium bg-primary-600 hover:bg-primary-700 text-white">View History</a>
-            <a href="${alert.url}" target="_blank" class="inline-flex items-center px-2.5 py-1.5 rounded-md text-xs font-medium bg-green-600 hover:bg-green-700 text-white">Buy Now</a>
+            <a href="${escapeAttr(alert.url)}" target="_blank" class="inline-flex items-center px-2.5 py-1.5 rounded-md text-xs font-medium bg-green-600 hover:bg-green-700 text-white">Buy Now</a>
         `;
     }
 
@@ -53,12 +53,12 @@ function renderAlert(alert) {
             <div class="h-full bg-gray-800 border ${cardClass} rounded-lg shadow">
                 <div class="p-4">
                     <div class="flex items-start justify-between mb-2">
-                        <h3 class="text-base font-semibold text-white">${alert.name}</h3>
+                        <h3 class="text-base font-semibold text-white">${escapeHtml(alert.name)}</h3>
                         <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${badgeClass}">${icon} ${title}</span>
                     </div>
                     <div class="text-sm text-gray-300 space-y-1">
                         ${alert.current_price !== null && alert.current_price !== undefined && !isFailure ? `<div><strong class="text-gray-200">Current Price:</strong> ${formatPrice(alert.current_price)}</div>` : ''}
-                        <div><strong class="text-gray-200">${isFailure ? 'Issue:' : 'Alert:'}</strong> ${alert.message}</div>
+                        <div><strong class="text-gray-200">${isFailure ? 'Issue:' : 'Alert:'}</strong> ${escapeHtml(alert.message)}</div>
                         <div><strong class="text-gray-200">Last Checked:</strong> <span title="${formatDate(alert.last_checked)}">${timeAgo(alert.last_checked)}</span></div>
                     </div>
                     <div class="mt-3 flex items-center gap-2">

@@ -138,9 +138,15 @@ def run_maintenance(args, history, store):
 
     # Prune stale state entries (URLs no longer in products)
     try:
-        pruned = prune_stale_entries(args.state_file, store.urls())
-        if pruned:
-            logging.info(f"Pruned {pruned} stale state entries")
+        active_urls = store.urls()
+        if active_urls:
+            pruned = prune_stale_entries(args.state_file, active_urls)
+            if pruned:
+                logging.info(f"Pruned {pruned} stale state entries")
+        else:
+            # An empty table usually means the DB was just quarantined and
+            # recreated; pruning against it would wipe the whole state file.
+            logging.warning("State pruning skipped: no products in the database")
     except Exception as e:
         logging.error(f"State pruning failed: {e}")
 

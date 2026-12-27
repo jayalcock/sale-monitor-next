@@ -70,19 +70,19 @@ function renderGroups(groups) {
         <div class="flex items-center justify-between px-4 py-3 border-b border-gray-700 ${isLowest ? 'bg-green-900/20 border-l-2 border-l-green-500' : 'bg-gray-800'}">
           <div class="flex-1 min-w-0">
             <div class="flex items-center gap-2">
-              <span class="text-gray-400 text-xs font-mono">${merchant}</span>
+              <span class="text-gray-400 text-xs font-mono">${escapeHtml(merchant)}</span>
               ${diffHtml}
             </div>
             <div class="mt-1">
-              <a class="text-primary-300 hover:text-primary-200 font-medium text-sm" href="${it.url}" target="_blank" rel="noopener">${it.name}</a>
+              <a class="text-primary-300 hover:text-primary-200 font-medium text-sm" href="${escapeAttr(it.url)}" target="_blank" rel="noopener">${escapeHtml(it.name)}</a>
             </div>
             <div class="text-xs text-gray-400 mt-1">
-              ${it.currency} ${formatPrice(it.current_price)}
+              ${escapeHtml(it.currency)} ${formatPrice(it.current_price)}
               ${it.price_in_base != null ? ` <span class="text-gray-500">|</span> Base: ${formatPrice(it.price_in_base)}` : ''}
               ${checkedAgo ? ` <span class="text-gray-500">|</span> ${checkedAgo}` : ''}
             </div>
           </div>
-          <button class="text-gray-500 hover:text-red-400 ml-3 p-1" title="Remove from group" onclick="unlinkProduct('${encodeURIComponent(it.url)}')">
+          <button class="text-gray-500 hover:text-red-400 ml-3 p-1" title="Remove from group" onclick="unlinkProduct(${jsArg(it.url)})">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
           </button>
         </div>`;
@@ -101,7 +101,7 @@ function renderGroups(groups) {
     const id = g.identifiers || {};
     const idParts = ['brand','sku','mpn','gtin']
       .filter(k => id[k])
-      .map(k => `<span class="text-gray-500">${k.toUpperCase()}:</span> ${id[k]}`)
+      .map(k => `<span class="text-gray-500">${k.toUpperCase()}:</span> ${escapeHtml(String(id[k]))}`)
       .join(' <span class="text-gray-600 mx-1">|</span> ');
 
     return `
@@ -109,7 +109,7 @@ function renderGroups(groups) {
         <div class="px-4 py-3 bg-gray-900 border-b border-gray-700">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
-              <span class="font-semibold text-white">${groupDisplayName(g)}</span>
+              <span class="font-semibold text-white">${escapeHtml(String(groupDisplayName(g)))}</span>
               <span class="text-xs text-gray-500">${g.items.length} vendors</span>
               ${savingsHtml}
             </div>
@@ -144,15 +144,15 @@ async function fetchSuggestions() {
       <div class="flex items-center justify-between border-b border-gray-700 py-3">
         <div class="flex-1 min-w-0 mr-3">
           <div class="flex items-center gap-2">
-            <a class="text-primary-300 hover:text-primary-200 text-sm truncate" href="${s.urlA}" target="_blank">${s.nameA}</a>
-            <span class="text-gray-500 text-xs">${merchantA}</span>
+            <a class="text-primary-300 hover:text-primary-200 text-sm truncate" href="${escapeAttr(s.urlA)}" target="_blank" rel="noopener">${escapeHtml(s.nameA)}</a>
+            <span class="text-gray-500 text-xs">${escapeHtml(merchantA)}</span>
           </div>
           <div class="flex items-center gap-2 mt-1">
-            <a class="text-primary-300 hover:text-primary-200 text-sm truncate" href="${s.urlB}" target="_blank">${s.nameB}</a>
-            <span class="text-gray-500 text-xs">${merchantB}</span>
+            <a class="text-primary-300 hover:text-primary-200 text-sm truncate" href="${escapeAttr(s.urlB)}" target="_blank" rel="noopener">${escapeHtml(s.nameB)}</a>
+            <span class="text-gray-500 text-xs">${escapeHtml(merchantB)}</span>
           </div>
         </div>
-        <button class="text-xs px-3 py-1.5 rounded bg-primary-600 hover:bg-primary-500 text-white whitespace-nowrap" onclick="linkPair('${s.urlA}', '${s.urlB}')">Link</button>
+        <button class="text-xs px-3 py-1.5 rounded bg-primary-600 hover:bg-primary-500 text-white whitespace-nowrap" onclick="linkPair(${jsArg(s.urlA)}, ${jsArg(s.urlB)})">Link</button>
       </div>`;
     }).join('');
   } catch {}
@@ -170,8 +170,7 @@ async function linkPair(urlA, urlB) {
   }
 }
 
-async function unlinkProduct(encodedUrl) {
-  const url = decodeURIComponent(encodedUrl);
+async function unlinkProduct(url) {
   try {
     const res = await fetch('/api/compare/unlink', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url})

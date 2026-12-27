@@ -31,6 +31,23 @@ from typing import Iterator
 BUSY_TIMEOUT_MS = 5000
 
 
+def _set_journal_mode(conn: sqlite3.Connection) -> None:
+    """Switch to TRUNCATE journalling, or raise if that didn't happen.
+
+    The PRAGMA has to read the schema, so it fails with "database is locked"
+    while another process holds an exclusive lock (a VACUUM, say).  Each try
+    already waits BUSY_TIMEOUT_MS; one retry rides out a slightly longer lock.
+    """
+    try:
+        row = conn.execute("PRAGMA journal_mode=TRUNCATE").fetchone()
+    except sqlite3.OperationalError:
+        row = conn.execute("PRAGMA journal_mode=TRUNCATE").fetchone()
+    mode = str(row[0]).lower() if row else "unknown"
+    if mode not in ("truncate", "memory"):  # "memory" is an in-memory DB
+        raise sqlite3.OperationalError(
+            f"could not switch journal mode to TRUNCATE (still {mode})")
+
+
 def connect(db_path: str, *, row_factory=None) -> sqlite3.Connection:
     """Open a connection configured for this deployment.
 
@@ -38,16 +55,20 @@ def connect(db_path: str, *, row_factory=None) -> sqlite3.Connection:
     WAL's shared-memory (-shm) locking is unreliable across processes and
     repeatedly corrupted this file.  ``synchronous=FULL`` and
     ``busy_timeout`` cover the concurrency that gives up.
+
+    Raises ``sqlite3.Error`` if the connection can't be configured.
     """
     conn = sqlite3.connect(db_path, timeout=BUSY_TIMEOUT_MS / 1000)
     try:
-        conn.execute("PRAGMA journal_mode=TRUNCATE")
+        _set_journal_mode(conn)
         conn.execute("PRAGMA synchronous=FULL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
     except sqlite3.Error:
-        # Pragmas are best-effort; proceed even if not supported
-        pass
+        # Never hand back a half-configured connection: it would write in
+        # the `delete` journal mode this deployment rejects.
+        conn.close()
+        raise
     if row_factory is not None:
         conn.row_factory = row_factory
     return conn

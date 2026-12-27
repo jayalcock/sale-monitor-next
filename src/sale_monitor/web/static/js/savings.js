@@ -26,7 +26,7 @@ function loadPurchases() {
                     <td class="px-6 py-4 text-sm text-gray-400 text-right">${ref}</td>
                     <td class="px-6 py-4 text-sm text-right">${savings}</td>
                     <td class="px-6 py-4 text-sm text-right">
-                        <button class="text-red-400 hover:text-red-300 text-xs" onclick="deletePurchase(${p.id}, '${escapeHtml(p.product_name).replace(/'/g, "\\'")}')">Delete</button>
+                        <button class="text-red-400 hover:text-red-300 text-xs" onclick="deletePurchase(${p.id}, ${jsArg(p.product_name)})">Delete</button>
                     </td>
                 </tr>`;
             }).join('');

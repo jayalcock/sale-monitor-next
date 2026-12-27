@@ -133,3 +133,41 @@ class TestCacheEviction:
 
     def test_missing_directory_is_not_an_error(self, service):
         assert service.prune_cache(set()) == 0
+
+
+class TestImagesInUseAreKept:
+    @staticmethod
+    def _seed(service, size):
+        import hashlib
+        service.images_dir.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha256(
+            f"https://i/a.jpg|{size[0]}x{size[1]}".encode()).hexdigest()
+        path = service.images_dir / f"{key}.jpg"
+        path.write_bytes(b"x")
+        old = time.time() - 30 * 86400
+        os.utime(path, (old, old))
+        return path
+
+    def test_every_displayed_size_survives(self, service):
+        files = [self._seed(service, s) for s in ((600, 220), (400, 200))]
+        with patch.object(service, "fetch_image_url", return_value="https://i/a.jpg"):
+            service.warmup_once([product("https://x/1")])
+        assert all(f.exists() for f in files)
+
+    def test_an_outage_deletes_nothing(self, service):
+        image = self._seed(service, (600, 220))
+        with patch.object(service, "fetch_image_url", return_value=None):
+            service.warmup_once([product("https://x/1")])
+        assert image.exists()
+
+    def test_recent_use_protects_a_product_that_fails(self, service):
+        image = self._seed(service, (600, 220))
+        with patch.object(service, "fetch_image_url", return_value="https://i/a.jpg"):
+            service.ensure_cached_file("https://x/1", 600, 220)
+        service.prune_cache({"other.jpg"}, max_age_days=7)
+        assert image.exists()
+
+    def test_dashboard_size_matches_the_page_script(self):
+        width, height = ImageService.DASHBOARD_SIZE
+        src = Path("src/sale_monitor/web/static/js/index.js").read_text()
+        assert f"&w={width}&h={height}" in src

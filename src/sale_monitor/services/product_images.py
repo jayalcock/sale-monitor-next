@@ -180,6 +180,10 @@ class ImageService:
 
     _MEMORY_CACHE_MAX = 500
 
+    #: Size the dashboard cards request (static/js/index.js).  Cache files
+    #: are per size, so warmup has to cover it as well as the detail page's.
+    DASHBOARD_SIZE = (400, 200)
+
     def __init__(self, *, user_agent: str, timeout: int, data_dir: str):
         self.user_agent = user_agent
         self.timeout = timeout
@@ -252,6 +256,11 @@ class ImageService:
         self.images_dir.mkdir(parents=True, exist_ok=True)
         out_path = self.images_dir / f"{key}{ext}"
         if out_path.exists():
+            # mtime means "last used" to prune_cache, not "downloaded".
+            try:
+                os.utime(out_path)
+            except OSError:
+                pass
             return out_path
         try:
             img_headers = {
@@ -358,8 +367,10 @@ class ImageService:
         if not self._claim_warmup():
             return
 
-        max_w = int(os.getenv('IMAGE_CACHE_WIDTH', '600'))
-        max_h = int(os.getenv('IMAGE_CACHE_HEIGHT', '220'))
+        sizes = [(int(os.getenv('IMAGE_CACHE_WIDTH', '600')),
+                  int(os.getenv('IMAGE_CACHE_HEIGHT', '220')))]
+        if self.DASHBOARD_SIZE not in sizes:
+            sizes.append(self.DASHBOARD_SIZE)
         keep = set()
         for p in products:
             try:
@@ -368,21 +379,27 @@ class ImageService:
                 url = getattr(p, 'url', None)
                 if not url or not str(url).lower().startswith(('http://', 'https://')):
                     continue
-                cached = self.ensure_cached_file(url, max_w, max_h)
-                if cached is not None:
+                for max_w, max_h in sizes:
+                    cached = self.ensure_cached_file(url, max_w, max_h)
+                    if cached is None:
+                        break
                     keep.add(Path(cached).name)
             except Exception:
                 continue
 
-        self.prune_cache(keep)
+        # Nothing loaded at all: the network is down, so this sweep says
+        # nothing about which files are still wanted.
+        if keep:
+            self.prune_cache(keep)
 
     def prune_cache(self, keep_names, max_age_days: Optional[int] = None) -> int:
         """Delete cached images no live product refers to any more.
 
         Cache files are keyed by image URL, so every time a retailer changes
-        a product's image the old file is orphaned forever.  Only files older
-        than the grace window are removed, so a product whose page failed to
-        load during this sweep doesn't lose its image.
+        a product's image the old file is orphaned forever.  Only files unused
+        for the whole grace window are removed (every use refreshes the
+        mtime), so a product whose page failed to load during this sweep
+        doesn't lose its image.
         """
         if max_age_days is None:
             max_age_days = int(os.getenv('IMAGE_CACHE_MAX_AGE_DAYS', '7'))

@@ -9,7 +9,7 @@ enough to be reported after the worker running it is recycled.
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sale_monitor.storage import sqlite_util
 
@@ -65,6 +65,39 @@ class JobStore:
                 (job_id, kind, total, now, now),
             )
         return self.get(job_id) or {}
+
+    def create_if_idle(self, job_id: str, kind: str, total: int = 0,
+                       failed: int = 0) -> Tuple[Dict[str, Any], bool]:
+        """Start a job unless one of *kind* is already alive.
+
+        Returns ``(job, created)``.  The check and the insert share one write
+        transaction, so two simultaneous requests (any thread, any worker)
+        can't both start a job.  *failed* counts items rejected up front.
+        """
+        now = _utcnow()
+        with sqlite_util.connection(self.db_path) as conn:
+            conn.row_factory = _dict_factory
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                "SELECT * FROM jobs WHERE kind = ? AND status = 'running' "
+                "ORDER BY heartbeat_at DESC",
+                (kind,),
+            ).fetchall()
+            for row in rows:
+                if _with_liveness(row)["status"] == "running":
+                    return row, False
+                conn.execute(
+                    "UPDATE jobs SET status = 'stalled', error = ?, finished_at = ? "
+                    "WHERE id = ?",
+                    ("worker stopped reporting progress", now, row["id"]),
+                )
+            conn.execute(
+                "INSERT INTO jobs (id, kind, status, total, completed, failed, "
+                "started_at, heartbeat_at) VALUES (?, ?, 'running', ?, ?, ?, ?, ?)",
+                (job_id, kind, total, failed, failed, now, now),
+            )
+            job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        return job, True
 
     def heartbeat(self, job_id: str, **fields) -> None:
         """Record progress. Any of completed/updated/failed/detail may be set."""

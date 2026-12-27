@@ -4,6 +4,7 @@ import logging
 import re
 import sqlite3
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -192,7 +193,20 @@ def api_check_product():
 CHECK_ALL_KIND = 'check_all'
 
 
-def _run_check_all(app, job_id, products):
+def _finish_job(jobs, job_id, **fields):
+    """Close the job record, retrying: a row left 'running' would block
+    further sweeps until it goes stale."""
+    for attempt in range(3):
+        try:
+            jobs.finish(job_id, **fields)
+            return
+        except sqlite3.Error as e:
+            logger.error("check-all job %s: could not record the result "
+                         "(attempt %d): %s", job_id, attempt + 1, e)
+            time.sleep(1)
+
+
+def _run_check_all(app, job_id, products, invalid=0):
     """Check every product, reporting progress into the job store.
 
     Runs on a background thread: a full sweep is
@@ -200,13 +214,18 @@ def _run_check_all(app, job_id, products):
     a handful of products far exceeds the gunicorn worker timeout.  Doing
     it in-request meant the worker was killed mid-sweep and the state write
     at the end never happened, even though the history rows had landed.
+
+    *invalid* is the number of products already rejected for a bad URL; they
+    count as completed and failed.
     """
     with app.app_context():
         jobs = get_job_store()
         history = get_history()
         service = get_check_service()
         results = []
-        updated = failed = 0
+        updated = 0
+        failed = invalid
+        error = None
         try:
             max_workers = min(4, len(products))
             with ThreadPoolExecutor(max_workers=max_workers) as pool:
@@ -229,24 +248,36 @@ def _run_check_all(app, job_id, products):
                         except sqlite3.Error:
                             pass
                         failed += 1
-                    jobs.heartbeat(job_id, completed=updated + failed,
-                                   updated=updated, failed=failed,
-                                   detail=p.name)
+                    try:
+                        jobs.heartbeat(job_id, completed=updated + failed,
+                                       updated=updated, failed=failed,
+                                       detail=p.name)
+                    except sqlite3.Error as e:
+                        # Progress is cosmetic; the next one catches up.
+                        logger.warning("check-all: progress update failed: %s", e)
+        except Exception as e:  # noqa: BLE001 - a job must always terminate
+            logger.error("check-all job %s failed: %s", job_id, e, exc_info=True)
+            error = e
 
+        # Save what was fetched even if the sweep itself broke off early.
+        try:
             successes = [r for r in results if r.success]
             if successes:
                 def _apply_all(state):
                     for r in successes:
                         service.apply_to_state(state, r)
                 mutate_state(state_file(), _apply_all)
-
             invalidate_alerts_cache()
-            jobs.finish(job_id, completed=updated + failed, updated=updated,
-                        failed=failed, detail='')
         except Exception as e:  # noqa: BLE001 - a job must always terminate
-            logger.error("check-all job %s failed: %s", job_id, e, exc_info=True)
-            jobs.finish(job_id, status='error', error=str(e),
-                        completed=updated + failed, updated=updated, failed=failed)
+            logger.error("check-all job %s: saving results failed: %s",
+                         job_id, e, exc_info=True)
+            error = error or e
+
+        counts = dict(completed=updated + failed, updated=updated, failed=failed)
+        if error is None:
+            _finish_job(jobs, job_id, detail='', **counts)
+        else:
+            _finish_job(jobs, job_id, status='error', error=str(error), **counts)
 
 
 @bp.route('/api/products/check-all', methods=['POST'])
@@ -284,20 +315,17 @@ def api_check_all_products():
 
         # One sweep at a time: concurrent sweeps would double the load on
         # every retailer and tie up both gunicorn workers.
-        running = jobs.active(CHECK_ALL_KIND)
-        if running:
-            return jsonify({'success': True, 'job_id': running['id'],
-                            'status': 'running', 'already_running': True,
-                            **_job_payload(running)}), 202
-
         job_id = uuid.uuid4().hex
-        jobs.create(job_id, CHECK_ALL_KIND, total=len(valid))
-        if invalid:
-            jobs.heartbeat(job_id, failed=invalid, completed=invalid)
+        total = len(valid) + invalid
+        job, created = jobs.create_if_idle(
+            job_id, CHECK_ALL_KIND, total=total, failed=invalid)
+        if not created:
+            return jsonify({'success': True, 'already_running': True,
+                            **_job_payload(job)}), 202
 
         thread = threading.Thread(
             target=_run_check_all,
-            args=(current_app._get_current_object(), job_id, valid),
+            args=(current_app._get_current_object(), job_id, valid, invalid),
             name=f"check-all-{job_id[:8]}",
             daemon=True,
         )
@@ -307,7 +335,7 @@ def api_check_all_products():
             'success': True,
             'job_id': job_id,
             'status': 'running',
-            'total': len(valid),
+            'total': total,
             'completed': invalid,
             'updated': 0,
             'failed': invalid,

@@ -20,7 +20,7 @@ class TestRunMaintenance:
         history.cleanup_old_records.return_value = 5
         history.backup_rotating.return_value = str(tmp_path / "backups" / "h-1.db")
         store = MagicMock()
-        store.urls.return_value = set()
+        store.urls.return_value = {"https://x/p"}
 
         with patch.object(cli_main, "prune_stale_entries", return_value=2) as prune:
             cli_main.run_maintenance(_args(tmp_path), history, store)

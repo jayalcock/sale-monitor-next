@@ -71,6 +71,18 @@ function escapeHtml(str) {
     return _escapeDiv.innerHTML;
 }
 
+// For values inside a quoted HTML attribute: escapeHtml leaves quotes alone.
+function escapeAttr(str) {
+    return escapeHtml(str).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// A string argument for an inline handler, quotes included:
+//   onclick="fn(${jsArg(name)})"
+// Escaped for JavaScript first, then for the surrounding attribute.
+function jsArg(value) {
+    return escapeAttr(JSON.stringify(String(value ?? '')));
+}
+
 // Shared by every page. Guards NaN as well as null/undefined: the page-local
 // copies of this had drifted, and whichever script loaded last silently won.
 function formatPrice(value) {
