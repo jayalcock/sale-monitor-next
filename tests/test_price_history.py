@@ -1,7 +1,11 @@
 """
 Tests for price history storage.
 """
+import sqlite3
 from datetime import datetime, timedelta
+
+import pytest
+
 from sale_monitor.storage.price_history import PriceHistory
 
 
@@ -205,3 +209,53 @@ def test_db_status_classifies_a_real_lock(tmp_path):
     finally:
         holder.rollback()
         holder.close()
+
+
+def _record_failing_with(ph, monkeypatch, status):
+    """Make the insert fail while the DB reports *status*."""
+    monkeypatch.setattr(ph, "_db_status", lambda: status)
+    with sqlite3.connect(ph.db_path) as conn:
+        conn.execute("ALTER TABLE price_history RENAME TO hidden")
+    with pytest.raises(sqlite3.DatabaseError):
+        ph.record_price("https://x.com/a", "a", 10.0)
+
+
+@pytest.mark.parametrize("status", ["locked", "error", "ok"])
+def test_failed_write_only_quarantines_corrupt_db(tmp_path, monkeypatch, status):
+    """A failed insert must not replace the DB (products included) unless corrupt."""
+    ph = PriceHistory(str(tmp_path / "history.db"))
+    _record_failing_with(ph, monkeypatch, status)
+    assert not list(tmp_path.glob("*.corrupt-*"))
+
+
+def test_write_while_locked_keeps_products(tmp_path, monkeypatch):
+    """Same, with a real exclusive lock held by another connection."""
+    from sale_monitor.domain.models import Product
+    from sale_monitor.storage.product_store import ProductStore
+
+    db = str(tmp_path / "history.db")
+    ph, store = PriceHistory(db), ProductStore(db)
+    store.add(Product(name="a", url="https://x.com/a", selector=""))
+
+    real_connect = sqlite3.connect
+    blocker = real_connect(db, isolation_level=None)
+    blocker.execute("BEGIN EXCLUSIVE")
+    monkeypatch.setattr(sqlite3, "connect",
+                        lambda path, **kw: real_connect(path, **{**kw, "timeout": 0.05}))
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            ph.record_price("https://x.com/a", "a", 10.0)
+    finally:
+        blocker.execute("ROLLBACK")
+        blocker.close()
+    assert store.count() == 1
+    assert not list(tmp_path.glob("*.corrupt-*"))
+
+
+def test_corrupt_db_is_still_quarantined_on_write(tmp_path):
+    db = tmp_path / "history.db"
+    ph = PriceHistory(str(db))
+    db.write_bytes(b"this is not a database" * 100)
+    ph.record_price("https://x.com/a", "a", 10.0)
+    assert len(ph.get_history("https://x.com/a")) == 1
+    assert list(tmp_path.glob("*.corrupt-*"))

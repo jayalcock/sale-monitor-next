@@ -76,3 +76,14 @@ mypy src
   *before* cooldown. Once a product has alerted once, `notification_cooldown_hours`
   only applies as a fallback when state holds no `last_notification_price`:
   an unchanged price never re-alerts, however long the window has elapsed.
+  The exception is a recovery: once no sale rule matches and the price is 5%+
+  above the last alert (`notification_rearmed` in state), the next sale alerts
+  without beating the old low, after the cooldown.
+- The `discount` rule measures from the 30-day high in the same currency (as
+  the Alerts page does), not from the previous check
+- Alert rules compare with `last_evaluated_price` in state, which only the
+  monitor advances, so dashboard checks can't swallow a price change
+- `target_price` is in the product's configured currency and is converted to
+  the detected currency before comparing; with no rate, the rule is skipped
+- Email settings saved on the Settings page (server + recipient) override the
+  `SMTP_*` environment variables

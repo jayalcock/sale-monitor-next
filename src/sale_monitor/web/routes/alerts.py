@@ -4,11 +4,13 @@ import sqlite3
 
 from flask import Blueprint, current_app, jsonify, request
 
+from sale_monitor.services.price_check import target_in_currency
 from sale_monitor.storage.config_store import get_base_currency
 from sale_monitor.web.auth import require_api_key_for_reads
 from sale_monitor.web.comparison import build_comparison_groups
 from sale_monitor.web.helpers import (
     config_file,
+    get_ex_service,
     get_history,
     get_product_store,
     get_state_cache,
@@ -50,7 +52,7 @@ def api_alerts():
         # Check if the last 3 checks succeeded (suppresses alert for fixed products)
         batch_recent_status = history.get_recent_success_batch(enabled_urls, n=3)
         discount_urls = [p.url for p in enabled_products if p.discount_threshold]
-        batch_max = history.get_max_prices_batch(discount_urls, days=30) if discount_urls else {}
+        batch_max = history.get_max_prices_by_currency(discount_urls, days=30) if discount_urls else {}
 
         for p in enabled_products:
             state_data = state.get(p.url, {})
@@ -64,14 +66,15 @@ def api_alerts():
                 currency = (state_data.get('currency') or '').upper()
                 cur_prefix = f"[{currency}] " if currency else ""
 
-                # Check target price
-                if p.target_price and current <= p.target_price:
+                # Check target price, in the currency the price was found in
+                target = target_in_currency(p.target_price, p.currency, currency, get_ex_service())
+                if target and current <= target:
                     alert_type = 'target_met'
-                    message = f'{cur_prefix}Price ${current:.2f} is at or below target ${p.target_price:.2f}'
+                    message = f'{cur_prefix}Price ${current:.2f} is at or below target ${target:.2f}'
 
                 # Check discount threshold - use batch max prices
                 elif p.discount_threshold:
-                    max_price = batch_max.get(p.url)
+                    max_price = batch_max.get((p.url, currency or p.currency))
 
                     if max_price and max_price > current:
                         discount = ((max_price - current) / max_price) * 100

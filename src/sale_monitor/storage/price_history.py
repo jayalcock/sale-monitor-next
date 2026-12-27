@@ -29,7 +29,9 @@ class PriceHistory:
         """Classify the DB file before any destructive quarantine decision.
 
         Returns "ok", "locked" (another process holds the file — transient,
-        must NOT be treated as corruption), or "corrupt" (genuinely malformed).
+        must NOT be treated as corruption), "corrupt" (genuinely malformed),
+        or "error" (couldn't tell, e.g. an I/O error on the share). Only
+        "corrupt" justifies quarantining the file.
         The busy timeout lets brief startup contention resolve instead of being
         misread as corruption and quarantining the shared products table.
         """
@@ -41,7 +43,9 @@ class PriceHistory:
             msg = str(e).lower()
             if "lock" in msg or "busy" in msg:
                 return "locked"
-            return "corrupt"
+            if "malformed" in msg or "not a database" in msg:
+                return "corrupt"
+            return "error"
 
     def _integrity_ok(self) -> bool:
         """Back-compat shim: True only when the DB is positively healthy."""
@@ -222,8 +226,10 @@ class PriceHistory:
         try:
             _do_insert()
         except sqlite3.DatabaseError:
-            # If DB is malformed, quarantine and retry once
-            if not self._integrity_ok():
+            # Quarantine and retry once, but only for a positively corrupt DB.
+            # A merely locked one must be left alone: it also holds the
+            # products and purchases tables. Losing one record is fine.
+            if self._db_status() == "corrupt":
                 self._quarantine_db_files()
                 self._init_db()
                 _do_insert()
@@ -576,6 +582,30 @@ class PriceHistory:
 
             query += " GROUP BY product_url"
             return {row[0]: row[1] for row in conn.execute(query, params) if row[1] is not None}
+
+    def get_max_prices_by_currency(self, product_urls: list, days: Optional[int] = None) -> dict:
+        """Max successful price keyed by ``(product_url, currency)``.
+
+        Used as the discount baseline: prices recorded in another currency
+        aren't comparable with the current one.
+        """
+        if not product_urls:
+            return {}
+
+        with sqlite3.connect(self.db_path) as conn:
+            placeholders = ",".join("?" for _ in product_urls)
+            query = f"""
+                SELECT product_url, currency, MAX(price)
+                FROM price_history
+                WHERE product_url IN ({placeholders})
+                  AND check_status = 'success' AND price IS NOT NULL
+            """
+            params: list = list(product_urls)
+            if days is not None:
+                query += " AND timestamp >= ?"
+                params.append(_cutoff_iso(days))
+            query += " GROUP BY product_url, currency"
+            return {(row[0], row[1]): row[2] for row in conn.execute(query, params)}
 
     def get_stats(self, product_url: str, days: Optional[int] = None) -> dict:
         """Get statistics for a product, using frontend-expected key names.

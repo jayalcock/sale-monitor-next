@@ -33,9 +33,9 @@ def test_below_avg_ignores_failed_checks():
         ("t4", 100.0, "success"),
     ]
     # Real average is 100; with the zeros it would be 50 and 90 would not alert.
-    assert _evaluate_alert_rules(p, 90.0, None, _FakeHistory(rows)) == "below_avg"
+    assert _evaluate_alert_rules(p, 90.0, None, _FakeHistory(rows), None, "CAD") == "below_avg"
     # At the average, no alert
-    assert _evaluate_alert_rules(p, 100.0, None, _FakeHistory(rows)) is None
+    assert _evaluate_alert_rules(p, 100.0, None, _FakeHistory(rows), None, "CAD") is None
 
 
 # ── state merging ──────────────────────────────────────────────────────────

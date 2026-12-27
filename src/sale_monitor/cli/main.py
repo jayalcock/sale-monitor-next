@@ -14,7 +14,7 @@ import schedule
 from dotenv import load_dotenv
 
 from sale_monitor.services.exchange_rates import ExchangeRateService
-from sale_monitor.services.price_check import PriceCheckService
+from sale_monitor.services.price_check import PriceCheckService, target_in_currency
 from sale_monitor.services.price_extractor import PriceExtractor
 from sale_monitor.storage.config_store import load_notification_config
 from sale_monitor.storage.json_state import load_state, mutate_state, prune_stale_entries
@@ -23,6 +23,15 @@ from sale_monitor.storage.product_store import ProductStore
 from sale_monitor.services.notifications import NotificationManager, SmtpConfig
 from sale_monitor.services.webhooks import build_notifiers_from_config
 from sale_monitor.utils import env_bool, str_to_bool
+
+
+# A price this far above the last alerted one counts as recovered, so the next
+# sale may alert without beating the old low. The margin absorbs small wobbles.
+RECOVERY_FACTOR = 1.05
+
+# Discounts are measured against the highest price in this window, matching
+# the dashboard's Alerts page.
+DISCOUNT_BASELINE_DAYS = 30
 
 
 def build_check_service(args, history=None) -> PriceCheckService:
@@ -62,20 +71,35 @@ def _cooldown_active(now_dt, last_sent_str, cooldown_hours) -> bool:
     return now_dt < (last_sent + timedelta(hours=cooldown_hours))
 
 
-def _evaluate_alert_rules(p, price, old_price, history):
-    """Return the triggered-by label for the first matching alert rule, or None."""
+def _discount_baseline(p, old_price, history, currency):
+    """Highest of the previous price and the recent maximum, or None."""
+    candidates = [old_price]
+    if history is not None:
+        try:
+            recent = history.get_max_prices_by_currency([p.url], days=DISCOUNT_BASELINE_DAYS)
+            candidates.append(recent.get((p.url, currency)))
+        except Exception as e:
+            logging.warning(f"{p.name}: discount baseline unavailable: {e}")
+    prices = [float(c) for c in candidates if isinstance(c, (int, float))]
+    return max(prices) if prices else None
+
+
+def _evaluate_alert_rules(p, price, old_price, history, target_price, currency):
+    """Return the triggered-by label for the first matching alert rule, or None.
+
+    *target_price* must already be in *currency*, the currency of *price*.
+    """
     rules = p.alert_rules if p.alert_rules else ['target', 'discount']
 
     for rule in rules:
-        if rule == 'target' and p.target_price is not None and price <= p.target_price:
+        if rule == 'target' and target_price is not None and price <= target_price:
             return "target_price"
-        if rule == 'discount' and p.discount_threshold is not None and old_price is not None:
-            try:
-                threshold_price = float(old_price) * (1 - float(p.discount_threshold) / 100.0)
+        if rule == 'discount' and p.discount_threshold is not None:
+            baseline = _discount_baseline(p, old_price, history, currency)
+            if baseline is not None:
+                threshold_price = baseline * (1 - float(p.discount_threshold) / 100.0)
                 if price <= threshold_price:
                     return f"discount_{p.discount_threshold:.0f}%"
-            except (TypeError, ValueError):
-                pass
         if rule == 'any_change' and old_price is not None and price != old_price:
             return "any_change"
         if rule == 'price_drop' and old_price is not None and price < old_price:
@@ -101,6 +125,44 @@ def _evaluate_alert_rules(p, price, old_price, history):
     return None
 
 
+def _smtp_from_settings(notif_cfg):
+    """SmtpConfig from the Settings page, or None if email isn't set up there."""
+    smtp = notif_cfg.get("smtp") or {}
+    if not smtp.get("server") or not smtp.get("to_email"):
+        return None
+    username = smtp.get("username") or ""
+    return SmtpConfig(
+        server=smtp["server"],
+        port=int(smtp.get("port") or 587),
+        username=username,
+        password=smtp.get("password") or "",
+        from_email=smtp.get("from_email") or username,
+        to_email=smtp["to_email"],
+        enable=bool(smtp.get("enabled")),
+        use_starttls=bool(smtp.get("use_starttls", True)),
+    )
+
+
+def _select_channels(p, email_enabled, webhook_notifiers):
+    """Return (use_email, webhooks) for *p*, honouring its channel overrides.
+
+    No override means every active channel. If none of the chosen channels is
+    active, every active one is used: a misrouted alert beats a silent one.
+    """
+    wanted = set(p.notification_channels or [])
+    if not wanted:
+        return email_enabled, webhook_notifiers
+    use_email = email_enabled and "smtp" in wanted
+    hooks = [n for n in webhook_notifiers if n.channel in wanted]
+    if not use_email and not hooks and (email_enabled or webhook_notifiers):
+        logging.warning(
+            f"{p.name}: none of its channels ({', '.join(sorted(wanted))}) is active; "
+            "using all active channels"
+        )
+        return email_enabled, webhook_notifiers
+    return use_email, hooks
+
+
 def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=None):
     """Check prices for all products - extracted for scheduling."""
     if store is None:
@@ -117,6 +179,12 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
     # loop dispatches to every enabled channel, not just email.
     config_file = os.getenv('CONFIG_FILE', 'data/config.json')
     notif_cfg = load_notification_config(config_file)
+    # Email saved on the Settings page wins over the SMTP_* environment
+    # variables. Read every cycle so changes apply without a restart.
+    settings_smtp = _smtp_from_settings(notif_cfg)
+    if settings_smtp is not None:
+        smtp_cfg = settings_smtp
+        notifier = NotificationManager(smtp_cfg)
     webhook_notifiers = build_notifiers_from_config(notif_cfg.get('webhooks', []))
     if webhook_notifiers:
         logging.info(
@@ -167,7 +235,9 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
         rec = state.get(p.url, {})
         if not isinstance(rec, dict):
             rec = {}
-        old_price = rec.get("current_price")
+        # Compare with the last price the monitor itself evaluated, not
+        # current_price, which a dashboard check may have updated since.
+        old_price = rec.get("last_evaluated_price", rec.get("current_price"))
 
         # Log price change
         if old_price is None:
@@ -177,10 +247,25 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
         else:
             logging.info(f"{p.name}: ${price:.2f} (no change)")
 
-        triggered_by = _evaluate_alert_rules(p, price, old_price, history)
+        target_price = target_in_currency(
+            p.target_price, p.currency, result.currency, service.ex_service
+        )
+        if p.target_price is not None and target_price is None:
+            logging.warning(
+                f"{p.name}: no {p.currency}/{result.currency} rate; target price not checked"
+            )
+        triggered_by = _evaluate_alert_rules(
+            p, price, old_price, history, target_price, result.currency
+        )
 
         # Cooldown and de-dup checks
-        extra_fields = {}
+        extra_fields = {"last_evaluated_price": price}
+        # Sale over: let the next one alert even if it doesn't beat this low.
+        # any_change says nothing about a sale, so it doesn't hold this back.
+        last_alert = rec.get("last_notification_price")
+        if (last_alert is not None and triggered_by in (None, "any_change")
+                and float(price) >= float(last_alert) * RECOVERY_FACTOR):
+            extra_fields["notification_rearmed"] = True
         if triggered_by and (smtp_cfg.enable or webhook_notifiers):
             now_dt = datetime.now(timezone.utc)
             cooldown_hours = p.notification_cooldown_hours or args.default_cooldown_hours
@@ -193,7 +278,11 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
             # below_avg that stay true on every check; without it an unchanged
             # price would re-alert every time the cooldown expires.
             # A genuine new low still alerts immediately, even inside the window.
-            if last_notified_price is not None and float(price) >= float(last_notified_price):
+            # Once the price has recovered (notification_rearmed) a new sale
+            # needn't beat the old low, but does wait out the cooldown.
+            rearmed = bool(rec.get("notification_rearmed")) and not in_cooldown
+            if (last_notified_price is not None and not rearmed
+                    and float(price) >= float(last_notified_price)):
                 logging.info(f"{p.name}: notification suppressed (no new low since last alert)")
             elif in_cooldown and last_notified_price is None:
                 # We notified recently but have no recorded price to compare
@@ -205,7 +294,8 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
                 # channel succeeds, so a broken channel can't mark an alert
                 # delivered, and the cooldown applies across channels.
                 sent_any = False
-                if smtp_cfg.enable:
+                use_email, hooks = _select_channels(p, smtp_cfg.enable, webhook_notifiers)
+                if use_email:
                     try:
                         notifier.send_sale_notification(
                             product_name=p.name,
@@ -215,13 +305,13 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
                             price_in_base=result.price_in_base,
                             base_currency=result.base_currency,
                             old_price=old_price,
-                            target_price=p.target_price,
+                            target_price=target_price,
                             triggered_by=triggered_by or "rule",
                         )
                         sent_any = True
                     except Exception as e:
                         logging.error(f"{p.name}: email failed: {e}")
-                for wn in webhook_notifiers:
+                for wn in hooks:
                     try:
                         ok = wn.send(
                             product_name=p.name,
@@ -231,7 +321,7 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
                             price_in_base=result.price_in_base,
                             base_currency=result.base_currency,
                             old_price=old_price,
-                            target_price=p.target_price,
+                            target_price=target_price,
                             triggered_by=triggered_by or "rule",
                         )
                         sent_any = sent_any or bool(ok)
@@ -240,6 +330,7 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
                 if sent_any:
                     extra_fields["last_notification_sent"] = datetime.now(timezone.utc).isoformat()
                     extra_fields["last_notification_price"] = price
+                    extra_fields["notification_rearmed"] = False
                     logging.info(f"{p.name}: notification sent")
 
         to_apply.append((result, extra_fields))

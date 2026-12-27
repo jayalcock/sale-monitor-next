@@ -17,6 +17,23 @@ from sale_monitor.utils import env_bool, utcnow_iso
 logger = logging.getLogger(__name__)
 
 
+def target_in_currency(target, target_currency, price_currency, ex_service) -> Optional[float]:
+    """Convert a product's target price into the currency its price is in.
+
+    Returns None when there is no target or no exchange rate; comparing the
+    raw numbers instead would raise false alerts.
+    """
+    if target is None:
+        return None
+    src = (target_currency or "CAD").upper()
+    dst = (price_currency or src).upper()
+    if src == dst:
+        return target
+    if ex_service is None:
+        return None
+    return ex_service.convert(float(target), src, dst)
+
+
 @dataclass
 class CheckResult:
     """Outcome of one product check, ready to persist."""
@@ -171,6 +188,13 @@ class PriceCheckService:
             "price_in_base": result.price_in_base,
             "identifiers": merged_ids,
         })
+        # The price the monitor last evaluated alert rules against. Only the
+        # monitor advances it (via extra_fields); a dashboard check updates
+        # current_price alone, so it can't hide a price change from the rules.
+        rec.setdefault(
+            "last_evaluated_price",
+            prev_price if prev_price is not None else result.price,
+        )
         if extra_fields:
             rec.update(extra_fields)
         state[p.url] = rec

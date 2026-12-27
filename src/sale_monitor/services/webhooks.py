@@ -12,6 +12,9 @@ logger = logging.getLogger(__name__)
 class WebhookNotifier:
     """Base class for webhook notifiers."""
 
+    #: Name used in a product's ``notification_channels``.
+    channel = ""
+
     def __init__(self, name: str, url: str):
         self.name = name
         self.url = url
@@ -44,6 +47,8 @@ class WebhookNotifier:
 
 class DiscordWebhookNotifier(WebhookNotifier):
     """Send notifications to a Discord channel via webhook."""
+
+    channel = "discord"
 
     def send(
         self,
@@ -95,6 +100,8 @@ class DiscordWebhookNotifier(WebhookNotifier):
 
 class SlackWebhookNotifier(WebhookNotifier):
     """Send notifications to a Slack channel via incoming webhook."""
+
+    channel = "slack"
 
     def send(
         self,
