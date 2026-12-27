@@ -180,6 +180,10 @@ class ImageService:
 
     _MEMORY_CACHE_MAX = 500
 
+    #: Size the dashboard cards request (static/js/index.js).  Cache files
+    #: are per size, so warmup has to cover it as well as the detail page's.
+    DASHBOARD_SIZE = (400, 200)
+
     def __init__(self, *, user_agent: str, timeout: int, data_dir: str):
         self.user_agent = user_agent
         self.timeout = timeout
@@ -252,6 +256,11 @@ class ImageService:
         self.images_dir.mkdir(parents=True, exist_ok=True)
         out_path = self.images_dir / f"{key}{ext}"
         if out_path.exists():
+            # mtime means "last used" to prune_cache, not "downloaded".
+            try:
+                os.utime(out_path)
+            except OSError:
+                pass
             return out_path
         try:
             img_headers = {
@@ -311,14 +320,18 @@ class ImageService:
 
     # ── warmup (run from the CLI monitor loop) ───────────────────────────
 
-    def warmup_once(self, products) -> None:
-        """Prefetch and cache images for enabled products.
+    def _claim_warmup(self) -> bool:
+        """Claim the next warmup slot. True if this caller should run one.
 
-        Throttled cross-process via a stamp file + file lock, so it is safe
-        to call from multiple processes/containers sharing the data volume.
+        The lock is held only for the stamp read/write — never across the
+        fetches themselves.  It used to wrap the whole sweep, so a second
+        process blocked for the full duration (a page fetch plus an image
+        fetch per product) instead of seeing a fresh stamp and skipping,
+        which is the opposite of what the throttle is for.
         """
         self.images_dir.mkdir(parents=True, exist_ok=True)
         stamp_path = self.images_dir / '.last_warmup'
+        interval_min = int(os.getenv('IMAGE_WARMUP_INTERVAL_MIN', '360'))
         lock = FileLock(str(self.images_dir / 'warmup'))
         try:
             lock.acquire()
@@ -326,31 +339,89 @@ class ImageService:
             last = None
             try:
                 if stamp_path.exists():
-                    ts = stamp_path.read_text().strip()
-                    last = datetime.fromisoformat(ts)
+                    last = datetime.fromisoformat(stamp_path.read_text().strip())
             except (OSError, ValueError):
                 last = None
-            interval_min = int(os.getenv('IMAGE_WARMUP_INTERVAL_MIN', '360'))
             if last and (now - last) < timedelta(minutes=interval_min):
-                return
-            max_w = int(os.getenv('IMAGE_CACHE_WIDTH', '600'))
-            max_h = int(os.getenv('IMAGE_CACHE_HEIGHT', '220'))
-            for p in products:
-                try:
-                    if not getattr(p, 'enabled', True):
-                        continue
-                    url = getattr(p, 'url', None)
-                    if not url or not str(url).lower().startswith(('http://', 'https://')):
-                        continue
-                    self.ensure_cached_file(url, max_w, max_h)
-                except Exception:
-                    continue
+                return False
+            # Stamp *before* the work: a crash mid-sweep costs one interval,
+            # whereas stamping afterwards would let every process that piled
+            # up start its own duplicate sweep.
             try:
-                stamp_path.write_text(datetime.now(timezone.utc).isoformat())
+                stamp_path.write_text(now.isoformat())
             except OSError:
                 pass
+            return True
         finally:
             try:
                 lock.release()
             except OSError:
                 pass
+
+    def warmup_once(self, products) -> None:
+        """Prefetch and cache images for enabled products.
+
+        Throttled cross-process via a stamp file + file lock, so it is safe
+        to call from multiple processes/containers sharing the data volume.
+        """
+        if not self._claim_warmup():
+            return
+
+        sizes = [(int(os.getenv('IMAGE_CACHE_WIDTH', '600')),
+                  int(os.getenv('IMAGE_CACHE_HEIGHT', '220')))]
+        if self.DASHBOARD_SIZE not in sizes:
+            sizes.append(self.DASHBOARD_SIZE)
+        keep = set()
+        for p in products:
+            try:
+                if not getattr(p, 'enabled', True):
+                    continue
+                url = getattr(p, 'url', None)
+                if not url or not str(url).lower().startswith(('http://', 'https://')):
+                    continue
+                for max_w, max_h in sizes:
+                    cached = self.ensure_cached_file(url, max_w, max_h)
+                    if cached is None:
+                        break
+                    keep.add(Path(cached).name)
+            except Exception:
+                continue
+
+        # Nothing loaded at all: the network is down, so this sweep says
+        # nothing about which files are still wanted.
+        if keep:
+            self.prune_cache(keep)
+
+    def prune_cache(self, keep_names, max_age_days: Optional[int] = None) -> int:
+        """Delete cached images no live product refers to any more.
+
+        Cache files are keyed by image URL, so every time a retailer changes
+        a product's image the old file is orphaned forever.  Only files unused
+        for the whole grace window are removed (every use refreshes the
+        mtime), so a product whose page failed to load during this sweep
+        doesn't lose its image.
+        """
+        if max_age_days is None:
+            max_age_days = int(os.getenv('IMAGE_CACHE_MAX_AGE_DAYS', '7'))
+        if not self.images_dir.exists():
+            return 0
+        cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days)
+        removed = 0
+        for path in self.images_dir.iterdir():
+            if not path.is_file() or path.name.startswith('.'):
+                continue
+            if path.suffix.lower() not in ('.jpg', '.png'):
+                continue
+            if path.name in keep_names:
+                continue
+            try:
+                mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+                if mtime > cutoff:
+                    continue
+                path.unlink()
+                removed += 1
+            except OSError:
+                continue
+        if removed:
+            logger.info("Pruned %d orphaned cached image(s)", removed)
+        return removed

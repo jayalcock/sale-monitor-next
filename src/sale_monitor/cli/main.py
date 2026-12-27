@@ -5,6 +5,7 @@ Sale Monitor CLI - Command-line interface for the Sale Monitor application.
 import argparse
 import logging
 import os
+import pathlib
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -163,6 +164,124 @@ def _select_channels(p, email_enabled, webhook_notifiers):
     return use_email, hooks
 
 
+def run_maintenance(args, history, store):
+    """Retention cleanup, state pruning, backup and vacuum.
+
+    Scheduled as well as run at startup: the container runs for months at a
+    time under ``restart: unless-stopped``, so a startup-only cleanup meant
+    retention never actually applied to a long-lived deployment.
+    """
+    # Back up FIRST, before anything mutates the file: the copy then predates
+    # this cycle's deletes and its vacuum.  This DB has been corrupted by the
+    # share before and had no backups at all.
+    keep = int(os.getenv("DB_BACKUP_KEEP", "7"))
+    if keep > 0:
+        try:
+            backup_dir = os.getenv(
+                "DB_BACKUP_DIR",
+                str(pathlib.Path(args.history_db).parent / "backups"),
+            )
+            path = history.backup_rotating(backup_dir, keep=keep)
+            if path:
+                logging.info(f"Database backed up to {path}")
+        except Exception as e:
+            logging.error(f"Database backup failed: {e}")
+
+    if args.history_retention_days > 0:
+        try:
+            deleted = history.cleanup_old_records(args.history_retention_days)
+            if deleted:
+                logging.info(
+                    f"Cleaned up {deleted} old history records "
+                    f"(retention: {args.history_retention_days} days)"
+                )
+        except Exception as e:
+            logging.error(f"History cleanup failed: {e}")
+
+    # Prune stale state entries (URLs no longer in products)
+    try:
+        active_urls = store.urls()
+        if active_urls:
+            pruned = prune_stale_entries(args.state_file, active_urls)
+            if pruned:
+                logging.info(f"Pruned {pruned} stale state entries")
+        else:
+            # An empty table usually means the DB was just quarantined and
+            # recreated; pruning against it would wipe the whole state file.
+            logging.warning("State pruning skipped: no products in the database")
+    except Exception as e:
+        logging.error(f"State pruning failed: {e}")
+
+    # Drop finished background-job records (the web app writes these)
+    try:
+        from sale_monitor.storage.job_store import JobStore
+        removed = JobStore(args.history_db).cleanup(keep_hours=24)
+        if removed:
+            logging.info(f"Cleaned up {removed} finished job records")
+    except Exception as e:
+        logging.error(f"Job cleanup failed: {e}")
+
+    # Reclaim space left behind by retention deletes (only when it is worth
+    # the exclusive lock).
+    try:
+        history.vacuum_if_bloated()
+    except Exception as e:
+        logging.error(f"Database vacuum failed: {e}")
+
+
+def _dispatch_notifications(pending, smtp_cfg, notifier, webhook_notifiers):
+    """Send queued alerts in parallel and record which ones landed.
+
+    Dispatch to each product's channels (see ``_select_channels``).  State
+    timestamps advance only if a channel succeeds, so a broken channel can't
+    mark an alert delivered, and the cooldown applies across channels.
+    """
+    def _send_one(item):
+        result, extra_fields, old_price, target_price, triggered_by = item
+        p = result.product
+        payload = dict(
+            product_name=p.name,
+            product_url=p.url,
+            current_price=result.price,
+            currency=result.currency,
+            price_in_base=result.price_in_base,
+            base_currency=result.base_currency,
+            old_price=old_price,
+            target_price=target_price,
+            triggered_by=triggered_by or "rule",
+        )
+        sent_any = False
+        use_email, hooks = _select_channels(p, smtp_cfg.enable, webhook_notifiers)
+        if use_email:
+            try:
+                notifier.send_sale_notification(**payload)
+                sent_any = True
+            except Exception as e:
+                logging.error(f"{p.name}: email failed: {e}")
+        for wn in hooks:
+            try:
+                sent_any = bool(wn.send(**payload)) or sent_any
+            except Exception as e:
+                logging.error(f"{p.name}: webhook {wn.name} failed: {e}")
+        return item, sent_any
+
+    max_workers = min(4, len(pending))
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        for future in as_completed([pool.submit(_send_one, i) for i in pending]):
+            try:
+                (result, extra_fields, *_), sent_any = future.result()
+            except Exception as e:  # noqa: BLE001 - one channel must not sink the rest
+                logging.error(f"notification dispatch error: {e}")
+                continue
+            if sent_any:
+                # Written into the same dict the state merge below reads, so
+                # only delivered alerts advance the cooldown.
+                extra_fields["last_notification_sent"] = datetime.now(timezone.utc).isoformat()
+                extra_fields["last_notification_price"] = result.price
+                extra_fields["notification_rearmed"] = False
+                logging.info(f"{result.product.name}: notification sent")
+
+
 def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=None):
     """Check prices for all products - extracted for scheduling."""
     if store is None:
@@ -214,6 +333,7 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
     # Phase 2: Process results sequentially (notifications, state updates)
     failure_alert_after = int(os.getenv('FAILURE_ALERT_CONSECUTIVE', '3'))
     to_apply = []
+    pending_notifications = []
     for result in results:
         p = result.product
         if not result.success:
@@ -289,51 +409,19 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
                 # against — fall back to plain cooldown suppression.
                 logging.info(f"{p.name}: notification suppressed (cooldown)")
             else:
-                # Dispatch to every configured channel: email (if enabled) and
-                # all enabled webhooks. State timestamps advance only if a
-                # channel succeeds, so a broken channel can't mark an alert
-                # delivered, and the cooldown applies across channels.
-                sent_any = False
-                use_email, hooks = _select_channels(p, smtp_cfg.enable, webhook_notifiers)
-                if use_email:
-                    try:
-                        notifier.send_sale_notification(
-                            product_name=p.name,
-                            product_url=p.url,
-                            current_price=price,
-                            currency=result.currency,
-                            price_in_base=result.price_in_base,
-                            base_currency=result.base_currency,
-                            old_price=old_price,
-                            target_price=target_price,
-                            triggered_by=triggered_by or "rule",
-                        )
-                        sent_any = True
-                    except Exception as e:
-                        logging.error(f"{p.name}: email failed: {e}")
-                for wn in hooks:
-                    try:
-                        ok = wn.send(
-                            product_name=p.name,
-                            product_url=p.url,
-                            current_price=price,
-                            currency=result.currency,
-                            price_in_base=result.price_in_base,
-                            base_currency=result.base_currency,
-                            old_price=old_price,
-                            target_price=target_price,
-                            triggered_by=triggered_by or "rule",
-                        )
-                        sent_any = sent_any or bool(ok)
-                    except Exception as e:
-                        logging.error(f"{p.name}: webhook {wn.name} failed: {e}")
-                if sent_any:
-                    extra_fields["last_notification_sent"] = datetime.now(timezone.utc).isoformat()
-                    extra_fields["last_notification_price"] = price
-                    extra_fields["notification_rearmed"] = False
-                    logging.info(f"{p.name}: notification sent")
+                # Queue the dispatch; it runs after the loop so a slow or dead
+                # channel doesn't stall the remaining products.
+                pending_notifications.append(
+                    (result, extra_fields, old_price, target_price, triggered_by))
 
         to_apply.append((result, extra_fields))
+
+    # Phase 3: dispatch notifications concurrently.  SMTP is 3 retries at a
+    # 30s timeout, so one unreachable mail server used to add ~90s *per
+    # alerting product* to the cycle while every later product waited.
+    if pending_notifications:
+        _dispatch_notifications(
+            pending_notifications, smtp_cfg, notifier, webhook_notifiers)
 
     # Save state once, merging against the current file contents so writes
     # from the web app during this cycle survive.
@@ -386,7 +474,6 @@ def main() -> int:
     store = ProductStore(args.history_db)
 
     # Auto-import from CSV on first run (one-time migration)
-    import pathlib
     csv_path = args.products_csv
     if pathlib.Path(csv_path).exists():
         imported = store.auto_import_csv(csv_path)
@@ -474,17 +561,8 @@ def main() -> int:
     notifier = NotificationManager(smtp_cfg)
     service = build_check_service(args, history=history)
 
-    # Cleanup old history records
-    if args.history_retention_days > 0:
-        deleted = history.cleanup_old_records(args.history_retention_days)
-        if deleted:
-            logging.info(f"Cleaned up {deleted} old history records (retention: {args.history_retention_days} days)")
-
-    # Prune stale state entries (URLs no longer in products)
-    active_urls = store.urls()
-    pruned = prune_stale_entries(args.state_file, active_urls)
-    if pruned:
-        logging.info(f"Pruned {pruned} stale state entries")
+    # Retention, pruning, backup and vacuum (also scheduled below)
+    run_maintenance(args, history, store)
 
     # One-time run or scheduled?
     if not args.every:
@@ -503,6 +581,13 @@ def main() -> int:
     job = schedule.every(amount)
     getattr(job, unit).do(lambda: check_prices(args, smtp_cfg, notifier, service, history, store))
     logging.info(f"Scheduler started: checking every {amount} {unit[:-1]}(s)")
+
+    # Maintenance on its own cadence — startup-only cleanup never fires in a
+    # container that stays up for months.
+    maintenance_hours = max(1, int(os.getenv("MAINTENANCE_INTERVAL_HOURS", "24")))
+    schedule.every(maintenance_hours).hours.do(
+        lambda: run_maintenance(args, history, store)
+    )
 
     # Image warmup runs in the monitor process (not the web app) so the
     # dashboard serves cached images without spawning background threads

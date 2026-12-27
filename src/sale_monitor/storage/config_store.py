@@ -19,10 +19,13 @@ Config file structure example:
 """
 from __future__ import annotations
 
+import copy
 import json
+import os
+import threading
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Dict, Any
+from typing import Dict, Any, Optional, Tuple
 
 from sale_monitor.storage.file_lock import FileLock
 
@@ -46,10 +49,42 @@ NOTIFICATION_DEFAULTS: Dict[str, Any] = {
 }
 
 
+# Parsed-config cache, keyed by path and invalidated on (mtime_ns, size).
+# Without it every price check (4 threads x every product) and every web
+# request took an flock and re-parsed the file just to read base_currency.
+_cache_lock = threading.Lock()
+_cache: Dict[str, Tuple[Tuple[int, int], Dict[str, Any]]] = {}
+
+
+def _stat_key(p: Path) -> Optional[Tuple[int, int]]:
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def invalidate_config_cache(path: Optional[str] = None) -> None:
+    """Drop cached config (one path, or all). Called on every save."""
+    with _cache_lock:
+        if path is None:
+            _cache.clear()
+        else:
+            _cache.pop(path, None)
+
+
 def load_config(path: str) -> Dict[str, Any]:
     p = Path(path)
     if not p.exists():
         return DEFAULTS.copy()
+
+    key = _stat_key(p)
+    if key is not None:
+        with _cache_lock:
+            entry = _cache.get(path)
+        if entry is not None and entry[0] == key:
+            return copy.deepcopy(entry[1])
+
     lock = FileLock(path)
     try:
         lock.acquire()
@@ -62,6 +97,10 @@ def load_config(path: str) -> Dict[str, Any]:
     merged = DEFAULTS.copy()
     if isinstance(data, dict):
         merged.update({k: v for k, v in data.items() if v is not None})
+
+    if key is not None:
+        with _cache_lock:
+            _cache[path] = (key, copy.deepcopy(merged))
     return merged
 
 
@@ -77,9 +116,13 @@ def save_config(path: str, data: Dict[str, Any]) -> None:
         with NamedTemporaryFile("w", delete=False, dir=str(p.parent), encoding="utf-8") as tmp:
             json.dump(merged, tmp, indent=2, sort_keys=True)
             tmp.flush()
+            os.fsync(tmp.fileno())
+        # Keep the 0600 NamedTemporaryFile mode: this file holds SMTP and
+        # webhook credentials.
         Path(tmp.name).replace(p)
     finally:
         lock.release()
+        invalidate_config_cache(path)
 
 
 def get_base_currency(path: str) -> str:

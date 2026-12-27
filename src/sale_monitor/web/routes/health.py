@@ -5,13 +5,14 @@ import sqlite3
 import time
 from datetime import datetime, timezone
 
-from flask import Blueprint, current_app, jsonify
+from flask import Blueprint, current_app, jsonify, request
 
 from sale_monitor.storage.config_store import get_base_currency
 from sale_monitor.utils import parse_iso
 from sale_monitor.web.auth import require_api_key_for_reads
 from sale_monitor.web.helpers import (config_file, currencies_in_use,
-                                      get_product_store, get_state_cache)
+                                      get_history, get_product_store,
+                                      get_state_cache)
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +28,8 @@ RATE_STALE_AFTER_SECONDS = 26 * 3600
 def api_health():
     """Lightweight health check for Docker/uptime probes."""
     try:
-        with sqlite3.connect(current_app.config['HISTORY_DB']) as conn:
-            conn.execute("SELECT 1 FROM price_history LIMIT 1")
+        if not get_history().ping():
+            return jsonify({'status': 'error'}), 500
         return jsonify({'status': 'ok'})
     except Exception:  # noqa: BLE001 - health probe must never raise
         return jsonify({'status': 'error'}), 500
@@ -37,19 +38,17 @@ def api_health():
 @bp.route('/api/health/detailed')
 @require_api_key_for_reads
 def api_health_detailed():
-    """Detailed health check: DB integrity, product counts, uptime, cache age."""
+    """Detailed health check: DB integrity, product counts, uptime, cache age.
+
+    Defaults to ``PRAGMA quick_check``; ``?full=1`` runs the full
+    ``integrity_check``, which re-reads every index and is far too slow to
+    have on a polled endpoint.
+    """
     try:
-        # DB integrity + row count
-        db_ok = False
-        rows = 0
-        try:
-            with sqlite3.connect(current_app.config['HISTORY_DB']) as conn:
-                ok_row = conn.execute("PRAGMA integrity_check").fetchone()
-                db_ok = bool(ok_row and ok_row[0] == 'ok')
-                row = conn.execute("SELECT COUNT(*) FROM price_history").fetchone()
-                rows = int(row[0]) if row else 0
-        except sqlite3.Error:
-            pass
+        history = get_history()
+        full_check = request.args.get('full') in ('1', 'true', 'yes')
+        db_ok = history.integrity_check() if full_check else history.quick_check()
+        rows = history.row_count()
 
         # DB file size
         db_size_mb = None
@@ -93,14 +92,7 @@ def api_health_detailed():
             in_use = currencies_in_use(base_currency)
             rates_in_use = sorted(in_use)
             if in_use:
-                placeholders = ','.join('?' * len(in_use))
-                with sqlite3.connect(current_app.config['HISTORY_DB']) as conn:
-                    rate_rows = conn.execute(
-                        f"SELECT base_currency, MAX(timestamp) FROM exchange_rates "
-                        f"WHERE base_currency IN ({placeholders}) GROUP BY base_currency",
-                        tuple(in_use),
-                    ).fetchall()
-                newest = {r[0]: r[1] for r in rate_rows}
+                newest = history.rate_cache_timestamps(in_use)
                 now = datetime.now(timezone.utc)
                 ages = []
                 for cur in in_use:
@@ -121,6 +113,7 @@ def api_health_detailed():
         return jsonify({
             'status': 'ok' if db_ok else 'degraded',
             'integrity_ok': db_ok,
+            'integrity_check': 'full' if full_check else 'quick',
             'rows': rows,
             'db_size_mb': db_size_mb,
             'product_count': product_count,

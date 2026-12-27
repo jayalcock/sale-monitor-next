@@ -3,6 +3,9 @@ import csv
 import logging
 import re
 import sqlite3
+import threading
+import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from io import StringIO
@@ -24,9 +27,9 @@ from sale_monitor.web.auth import require_api_key, require_api_key_for_reads
 from sale_monitor.web.extensions import rate_limit
 from sale_monitor.web.helpers import (config_file, get_check_service,
                                       get_ex_service, get_history,
-                                      get_product_store, get_state_cache,
-                                      invalidate_alerts_cache, paginate,
-                                      safe_error, state_file)
+                                      get_job_store, get_product_store,
+                                      get_state_cache, invalidate_alerts_cache,
+                                      paginate, safe_error, state_file)
 
 logger = logging.getLogger(__name__)
 
@@ -105,7 +108,10 @@ def api_products():
                 'discount_threshold': p.discount_threshold,
                 'notification_cooldown_hours': p.notification_cooldown_hours,
                 'last_checked': state_data.get('last_checked'),
-                'last_price': state_data.get('current_price'),
+                # The *previous* price, as recorded by the check pipeline —
+                # this used to echo current_price, making it useless for
+                # "was $X" rendering.
+                'last_price': state_data.get('last_price'),
                 'enabled': p.enabled,
                 'selector': p.selector,
                 'selector_source': selector_source,
@@ -184,69 +190,189 @@ def api_check_product():
         return safe_error(e)
 
 
+CHECK_ALL_KIND = 'check_all'
+
+
+def _finish_job(jobs, job_id, **fields):
+    """Close the job record, retrying: a row left 'running' would block
+    further sweeps until it goes stale."""
+    for attempt in range(3):
+        try:
+            jobs.finish(job_id, **fields)
+            return
+        except sqlite3.Error as e:
+            logger.error("check-all job %s: could not record the result "
+                         "(attempt %d): %s", job_id, attempt + 1, e)
+            time.sleep(1)
+
+
+def _run_check_all(app, job_id, products, invalid=0):
+    """Check every product, reporting progress into the job store.
+
+    Runs on a background thread: a full sweep is
+    ``MAX_RETRIES x TIMEOUT`` per product in the worst case, which for even
+    a handful of products far exceeds the gunicorn worker timeout.  Doing
+    it in-request meant the worker was killed mid-sweep and the state write
+    at the end never happened, even though the history rows had landed.
+
+    *invalid* is the number of products already rejected for a bad URL; they
+    count as completed and failed.
+    """
+    with app.app_context():
+        jobs = get_job_store()
+        history = get_history()
+        service = get_check_service()
+        results = []
+        updated = 0
+        failed = invalid
+        error = None
+        try:
+            max_workers = min(4, len(products))
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                futures = {pool.submit(service.check, p): p for p in products}
+                for future in as_completed(futures):
+                    p = futures[future]
+                    try:
+                        result = future.result()
+                        results.append(result)
+                        if result.success:
+                            updated += 1
+                        else:
+                            failed += 1
+                    except Exception as e:  # noqa: BLE001 - worker isolation
+                        logger.error("check-all: %s failed: %s", p.name, e)
+                        try:
+                            history.record_price(
+                                p.url, p.name, None, status='failed',
+                                currency=getattr(p, 'currency', None) or 'CAD')
+                        except sqlite3.Error:
+                            pass
+                        failed += 1
+                    try:
+                        jobs.heartbeat(job_id, completed=updated + failed,
+                                       updated=updated, failed=failed,
+                                       detail=p.name)
+                    except sqlite3.Error as e:
+                        # Progress is cosmetic; the next one catches up.
+                        logger.warning("check-all: progress update failed: %s", e)
+        except Exception as e:  # noqa: BLE001 - a job must always terminate
+            logger.error("check-all job %s failed: %s", job_id, e, exc_info=True)
+            error = e
+
+        # Save what was fetched even if the sweep itself broke off early.
+        try:
+            successes = [r for r in results if r.success]
+            if successes:
+                def _apply_all(state):
+                    for r in successes:
+                        service.apply_to_state(state, r)
+                mutate_state(state_file(), _apply_all)
+            invalidate_alerts_cache()
+        except Exception as e:  # noqa: BLE001 - a job must always terminate
+            logger.error("check-all job %s: saving results failed: %s",
+                         job_id, e, exc_info=True)
+            error = error or e
+
+        counts = dict(completed=updated + failed, updated=updated, failed=failed)
+        if error is None:
+            _finish_job(jobs, job_id, detail='', **counts)
+        else:
+            _finish_job(jobs, job_id, status='error', error=str(error), **counts)
+
+
 @bp.route('/api/products/check-all', methods=['POST'])
 @require_api_key
 @rate_limit("2 per minute")
 def api_check_all_products():
-    """Trigger price check for all enabled products.
+    """Start a background price check of every enabled product.
 
-    Checks run in a small thread pool (the sequential version could exceed
-    the gunicorn worker timeout).  Returns summary of successes / failures.
+    Returns 202 with a job id; poll ``/api/products/check-all/status``.
     """
     try:
         product_store = get_product_store()
+        jobs = get_job_store()
         enabled = product_store.get_enabled()
-        if not enabled:
-            return jsonify({'success': True, 'updated': 0, 'failed': 0, 'message': 'No enabled products'}), 200
 
         history = get_history()
-        service = get_check_service()
-        base_currency = get_base_currency(config_file())
-
         valid = []
-        failed = 0
+        invalid = 0
         for p in enabled:
             product_url = (p.url or '').strip()
             if not product_url or not product_url.lower().startswith(('http://', 'https://')):
                 # Invalid URL format; count as failed and skip
-                history.record_price(p.url or 'invalid', p.name, None, status='failed', currency=p.currency or 'CAD')
-                failed += 1
+                history.record_price(p.url or 'invalid', p.name, None,
+                                     status='failed', currency=p.currency or 'CAD')
+                invalid += 1
                 continue
             valid.append(p)
 
-        results = []
-        if valid:
-            max_workers = min(4, len(valid))
-            with ThreadPoolExecutor(max_workers=max_workers) as pool:
-                futures = {pool.submit(service.check, p): p for p in valid}
-                for future in as_completed(futures):
-                    try:
-                        results.append(future.result())
-                    except Exception as e:  # noqa: BLE001 - worker isolation
-                        p = futures[future]
-                        logger.error("check-all: %s failed: %s", p.name, e)
-                        history.record_price(p.url, p.name, None, status='failed',
-                                             currency=getattr(p, 'currency', None) or 'CAD')
-                        failed += 1
+        if not valid:
+            return jsonify({
+                'success': True, 'status': 'done', 'updated': 0,
+                'failed': invalid,
+                'message': 'No enabled products' if not enabled else 'No valid product URLs',
+            }), 200
 
-        successes = [r for r in results if r.success]
-        failed += sum(1 for r in results if not r.success)
+        # One sweep at a time: concurrent sweeps would double the load on
+        # every retailer and tie up both gunicorn workers.
+        job_id = uuid.uuid4().hex
+        total = len(valid) + invalid
+        job, created = jobs.create_if_idle(
+            job_id, CHECK_ALL_KIND, total=total, failed=invalid)
+        if not created:
+            return jsonify({'success': True, 'already_running': True,
+                            **_job_payload(job)}), 202
 
-        if successes:
-            def _apply_all(state):
-                for r in successes:
-                    service.apply_to_state(state, r)
-            mutate_state(state_file(), _apply_all)
+        thread = threading.Thread(
+            target=_run_check_all,
+            args=(current_app._get_current_object(), job_id, valid, invalid),
+            name=f"check-all-{job_id[:8]}",
+            daemon=True,
+        )
+        thread.start()
 
-        invalidate_alerts_cache()
         return jsonify({
             'success': True,
-            'updated': len(successes),
-            'failed': failed,
-            'base_currency': base_currency,
-            'timestamp': utcnow_iso(),
-        })
-    except (OSError, ValueError) as e:
+            'job_id': job_id,
+            'status': 'running',
+            'total': total,
+            'completed': invalid,
+            'updated': 0,
+            'failed': invalid,
+            'started_at': utcnow_iso(),
+        }), 202
+    except (OSError, ValueError, sqlite3.Error) as e:
+        return safe_error(e)
+
+
+def _job_payload(job):
+    """Trim a job record to the fields the dashboard needs."""
+    return {
+        'job_id': job['id'],
+        'status': job['status'],
+        'total': job.get('total') or 0,
+        'completed': job.get('completed') or 0,
+        'updated': job.get('updated') or 0,
+        'failed': job.get('failed') or 0,
+        'current': job.get('detail') or '',
+        'started_at': job.get('started_at'),
+        'finished_at': job.get('finished_at'),
+        'error': job.get('error'),
+    }
+
+
+@bp.route('/api/products/check-all/status')
+@require_api_key_for_reads
+def api_check_all_status():
+    """Progress of a check-all job (``?job=<id>``, else the active one)."""
+    try:
+        jobs = get_job_store()
+        job_id = request.args.get('job')
+        job = jobs.get(job_id) if job_id else jobs.active(CHECK_ALL_KIND)
+        if job is None:
+            return jsonify({'success': True, 'status': 'idle'}), 200
+        return jsonify({'success': True, **_job_payload(job)}), 200
+    except (OSError, ValueError, sqlite3.Error) as e:
         return safe_error(e)
 
 

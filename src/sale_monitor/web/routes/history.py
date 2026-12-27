@@ -1,11 +1,10 @@
 """Price history and stats endpoints."""
-import csv
 import sqlite3
 from collections import defaultdict
 from datetime import datetime, timezone
 from io import StringIO
 
-from flask import Blueprint, Response, current_app, jsonify, request
+from flask import Blueprint, Response, jsonify, request
 
 from sale_monitor.storage.config_store import get_base_currency
 from sale_monitor.web.auth import require_api_key_for_reads
@@ -275,21 +274,9 @@ def api_export_history():
     """Export all price history as CSV."""
     try:
         # Legacy export format to maintain backward compatibility with tests
-        with sqlite3.connect(current_app.config['HISTORY_DB']) as conn:
-            cursor = conn.execute(
-                """
-                SELECT product_name, product_url, price, timestamp, check_status
-                FROM price_history
-                ORDER BY timestamp DESC
-                """
-            )
-            output = StringIO()
-            writer = csv.writer(output)
-            writer.writerow(['product_name', 'product_url', 'price', 'timestamp', 'status'])
-            for row in cursor:
-                # row = (product_name, product_url, price, timestamp, check_status)
-                writer.writerow(row)
-            output.seek(0)
+        output = StringIO()
+        get_history().export_legacy_csv_stream(output)
+        output.seek(0)
 
         return Response(
             output.getvalue(),

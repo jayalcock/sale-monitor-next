@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, Dict, Set
@@ -17,11 +18,29 @@ def _read_unlocked(p: Path) -> Dict[str, Any]:
 
 def _write_unlocked(p: Path, data: Dict[str, Any]) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
-    # Atomic write
-    with NamedTemporaryFile("w", delete=False, dir=str(p.parent), encoding="utf-8") as tmp:
-        json.dump(data, tmp, indent=2, sort_keys=True)
-        tmp.flush()
-    Path(tmp.name).replace(p)
+    # Atomic write: serialize to a sibling temp file, force it to disk, then
+    # rename over the target.  Without the fsync the rename can be durable
+    # while the bytes it points at are not, leaving an empty state.json after
+    # a crash or host reset.
+    tmp_path = None
+    try:
+        with NamedTemporaryFile("w", delete=False, dir=str(p.parent), encoding="utf-8") as tmp:
+            tmp_path = Path(tmp.name)
+            json.dump(data, tmp, indent=2, sort_keys=True)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        # state.json is world-readable by design (the dashboard reads it);
+        # NamedTemporaryFile creates 0600, so restore the usual mode.
+        os.chmod(tmp_path, 0o644)
+        tmp_path.replace(p)
+        tmp_path = None
+    finally:
+        # Never leave a stray .tmp behind if serialization failed
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
 
 
 def load_state(path: str) -> Dict[str, Any]:
@@ -88,6 +107,8 @@ def prune_stale_entries(
 
         # Cap identifiers dict size per product
         for rec in state.values():
+            if not isinstance(rec, dict):
+                continue
             ids = rec.get("identifiers")
             if isinstance(ids, dict) and len(ids) > max_identifiers:
                 # Keep only the last N items (dict preserves insertion order in 3.7+)

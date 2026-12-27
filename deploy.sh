@@ -52,6 +52,7 @@ rsync -avz \
   --exclude 'data/*.json' \
   --exclude 'data/*.db*' \
   --exclude 'data/images/' \
+  --exclude 'data/backups/' \
   --exclude 'data/products.csv' \
   --exclude 'data/config.json' \
   "$LOCAL_APP_DIR/" \

@@ -3,6 +3,8 @@ import logging
 import sqlite3
 from typing import Callable, List, Tuple
 
+from sale_monitor.storage.sqlite_util import connection
+
 logger = logging.getLogger(__name__)
 
 # Each migration is (version, description, callable(conn)).
@@ -191,9 +193,15 @@ def get_current_version(conn: sqlite3.Connection) -> int:
 
 
 def run_migrations(db_path: str) -> int:
-    """Apply pending migrations. Returns number of migrations applied."""
+    """Apply pending migrations. Returns number of migrations applied.
+
+    Runs DDL, and `_ensure_version_table` writes on every startup even when
+    nothing is pending — while two gunicorn workers and the CLI are all
+    booting.  Goes through the shared helper so the schema is written with
+    the deployment's journal mode rather than SQLite's default.
+    """
     applied = 0
-    with sqlite3.connect(db_path) as conn:
+    with connection(db_path) as conn:
         current = get_current_version(conn)
         for version, desc, fn in MIGRATIONS:
             if version <= current:
