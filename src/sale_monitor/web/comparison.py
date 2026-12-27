@@ -7,7 +7,10 @@ def build_comparison_groups(state: dict, products: list, base_currency: str) -> 
     """Group products by shared identifiers or explicit CSV group.
 
     Priority: CSV group > manual group_key in state > auto-detected identifiers (mpn/sku/gtin).
-    Returns a list of groups: [{group_key, source, identifiers, items: [{name,url,current_price,price_in_base,currency,last_checked}]}]
+    Returns a list of groups: [{group_key, source, identifiers, items: [{name,url,current_price,price_in_base,currency,last_checked,removable}]}]
+
+    ``source`` describes the group's first member only, and a group can mix
+    sources, so ``removable`` says per item whether unlinking takes it out.
     """
     # Map url->product for names and CSV group
     name_by_url = {p.url: p.name for p in products}
@@ -46,7 +49,10 @@ def build_comparison_groups(state: dict, products: list, base_currency: str) -> 
 
         source = 'csv' if csv_group else ('manual' if manual_key else 'auto')
         g = groups.setdefault(key, {'group_key': key, 'source': source, 'identifiers': ident, 'items': []})
-        g['items'].append(_item_row(url, st))
+        # Unlinking only drops the manual key: CSV groups are edited on the
+        # Manage page, and a matching identifier would regroup the product.
+        removable = source == 'manual' and auto_key != key
+        g['items'].append({**_item_row(url, st), 'removable': removable})
 
     # Only keep groups with at least 2 items (competitive set)
     result = [g for g in groups.values() if len(g['items']) >= 2]

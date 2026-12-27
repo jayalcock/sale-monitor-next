@@ -76,7 +76,7 @@ def test_group_buttons_survive_any_name(fn):
 
 def test_compare_page_escapes_scraped_values():
     items = [{"name": EVIL, "url": f"https://{h}.com/'\"", "currency": "CAD",
-              "current_price": 1, "price_in_base": 1} for h in "ab"]
+              "current_price": 1, "price_in_base": 1, "removable": h == "a"} for h in "ab"]
     groups = json.dumps([{"group_key": "k", "identifiers": {"sku": EVIL, "mpn": 7}, "items": items}])
     pair = json.dumps([{"nameA": EVIL, "urlA": "https://a.com/'\"", "nameB": EVIL, "urlB": "https://b.com/"}])
     got = run(f"""
@@ -92,6 +92,22 @@ def test_compare_page_escapes_scraped_values():
     assert "<img src=x" not in got["h"] and "SKU:" in got["h"]
     assert "https://a.com/'\"" in got["calls"]
     assert ["https://a.com/'\"", "https://b.com/"] in got["calls"]
+    # Only products that unlinking would really remove get the button
+    assert got["h"].count("Remove from group") == 1
+
+
+def test_webhook_controls_survive_any_name():
+    hooks = json.dumps([{"name": EVIL, "type": "discord", "url": 'https://h.com/"x', "enabled": True}])
+    got = run(f"""
+      load('app.js'); load('settings.js');
+      const calls = []; ctx.testChannel = n => calls.push(n);
+      ctx.renderWebhooks({hooks}); ctx.renderDefaultChannels({{webhooks: {hooks}, default_channels: []}});
+      const h = els['webhooks-list'].innerHTML, d = els['default-channels'].innerHTML;
+      for (const m of h.matchAll(/onclick="(testChannel[^"]*)"/g)) vm.runInContext(unesc(m[1]), ctx);
+      const values = [...(h + d).matchAll(/value="([^"]*)"/g)].map(m => unesc(m[1]));
+      out({{h, calls, values}});""")
+    assert got["calls"] == [EVIL]
+    assert got["values"].count(EVIL) == 2 and 'https://h.com/"x' in got["values"]
 
 
 def test_poll_survives_a_server_error():

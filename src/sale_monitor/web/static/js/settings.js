@@ -62,7 +62,7 @@ function renderWebhooks(webhooks) {
             <div class="flex-1 grid grid-cols-1 sm:grid-cols-4 gap-3 w-full">
                 <div>
                     <label class="block text-xs text-gray-400">Name</label>
-                    <input type="text" class="wh-name mt-1 block w-full rounded-md bg-gray-800 border-gray-600 text-white px-2 py-1.5 border text-sm" value="${escapeHtml(wh.name || '')}">
+                    <input type="text" class="wh-name mt-1 block w-full rounded-md bg-gray-800 border-gray-600 text-white px-2 py-1.5 border text-sm" value="${escapeAttr(wh.name || '')}">
                 </div>
                 <div>
                     <label class="block text-xs text-gray-400">Type</label>
@@ -73,7 +73,7 @@ function renderWebhooks(webhooks) {
                 </div>
                 <div class="sm:col-span-2">
                     <label class="block text-xs text-gray-400">Webhook URL</label>
-                    <input type="url" class="wh-url mt-1 block w-full rounded-md bg-gray-800 border-gray-600 text-white px-2 py-1.5 border text-sm" value="${escapeHtml(wh.url || '')}" placeholder="https://discord.com/api/webhooks/...">
+                    <input type="url" class="wh-url mt-1 block w-full rounded-md bg-gray-800 border-gray-600 text-white px-2 py-1.5 border text-sm" value="${escapeAttr(wh.url || '')}" placeholder="https://discord.com/api/webhooks/...">
                 </div>
             </div>
             <div class="flex items-center gap-2 shrink-0">
@@ -81,7 +81,7 @@ function renderWebhooks(webhooks) {
                     <input type="checkbox" class="wh-enabled rounded bg-gray-800 border-gray-600 text-primary-600" ${wh.enabled ? 'checked' : ''}>
                     On
                 </label>
-                <button type="button" class="px-2 py-1 text-xs rounded border border-gray-600 text-gray-300 hover:bg-gray-700" onclick="testChannel('${escapeHtml(wh.name || wh.type)}')">Test</button>
+                <button type="button" class="px-2 py-1 text-xs rounded border border-gray-600 text-gray-300 hover:bg-gray-700" onclick="testChannel(${jsArg(wh.name || wh.type)})">Test</button>
                 <button type="button" class="px-2 py-1 text-xs rounded border border-red-600 text-red-400 hover:bg-gray-700" onclick="removeWebhook(${i})">Remove</button>
             </div>
         </div>
@@ -146,7 +146,7 @@ function renderDefaultChannels(cfg) {
 
     container.innerHTML = channels.map(ch => `
         <label class="inline-flex items-center gap-2 text-sm text-gray-300">
-            <input type="checkbox" value="${escapeHtml(ch.id)}" class="rounded bg-gray-900 border-gray-600 text-primary-600 focus:ring-primary-500" ${defaults.includes(ch.id) ? 'checked' : ''}>
+            <input type="checkbox" value="${escapeAttr(ch.id)}" class="rounded bg-gray-900 border-gray-600 text-primary-600 focus:ring-primary-500" ${defaults.includes(ch.id) ? 'checked' : ''}>
             ${escapeHtml(ch.label)}
         </label>
     `).join('');

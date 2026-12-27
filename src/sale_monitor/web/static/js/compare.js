@@ -82,9 +82,9 @@ function renderGroups(groups) {
               ${checkedAgo ? ` <span class="text-gray-500">|</span> ${checkedAgo}` : ''}
             </div>
           </div>
-          <button class="text-gray-500 hover:text-red-400 ml-3 p-1" title="Remove from group" onclick="unlinkProduct(${jsArg(it.url)})">
+          ${it.removable ? `<button class="text-gray-500 hover:text-red-400 ml-3 p-1" title="Remove from group" onclick="unlinkProduct(${jsArg(it.url)})">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
-          </button>
+          </button>` : ''}
         </div>`;
     }).join('');
 
