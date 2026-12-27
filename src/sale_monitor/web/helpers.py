@@ -130,6 +130,10 @@ def get_check_service():
     return current_app.config['_CHECK_SERVICE']
 
 
+def get_job_store():
+    return current_app.config['_JOB_STORE']
+
+
 def get_image_service():
     return current_app.config['_IMAGE_SERVICE']
 

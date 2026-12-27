@@ -57,13 +57,7 @@ def api_record_purchase():
                 reference_price_base = max_price_native
             else:
                 # Use max of price_cad column for accuracy
-                with sqlite3.connect(current_app.config['HISTORY_DB']) as conn:
-                    row = conn.execute(
-                        "SELECT MAX(price_cad) FROM price_history "
-                        "WHERE product_url = ? AND check_status = 'success' AND price_cad IS NOT NULL",
-                        (url,)
-                    ).fetchone()
-                    reference_price_base = row[0] if row and row[0] else None
+                reference_price_base = history.get_max_price_cad(url)
 
         purchase_store = current_app.config['_PURCHASE_STORE']
         result = purchase_store.record_purchase(

@@ -81,11 +81,13 @@ def test_bulk_check_updates_all_products(_mock, tmp_path):
             json={"name": f"P{i}", "url": f"https://example.com/{i}", "selector": "#p"},
         )
 
-    # Bulk check
+    # Bulk check (background job)
     resp = client.post("/api/products/check-all")
-    assert resp.status_code == 200
-    body = resp.get_json()
-    assert body["updated"] == 3
+    assert resp.status_code == 202
+    from tests.test_web_app import wait_for_check_all
+    final = wait_for_check_all(client, resp.get_json())
+    assert final["status"] == "done"
+    assert final["updated"] == 3
 
     # All should have prices now
     items = client.get("/api/products").get_json()["items"]

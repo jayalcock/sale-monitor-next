@@ -162,10 +162,17 @@ class PriceExtractor:
                     else:
                         logging.warning("Auto-detected selector not found in soup: %s", detected_selector)
 
-                # All methods failed
+                # The page came back fine, it just has no price we can find
+                # (selector rot, a redesign, an out-of-stock layout).  Re-GETting
+                # the identical URL will parse identically, so retrying only
+                # burns ~3s and two more requests against a retailer that may
+                # already be rate-limiting us.  Retries are for transport
+                # failures; the Amazon bot-detection branch above still
+                # re-fetches deliberately, because that response *is* different.
                 logging.warning("Failed to extract price from %s (selector: %s, auto-detection: %s)",
                               url, selector or "none", "failed" if not detected_selector else "parse failed")
-                
+                return None, ""
+
             except requests.exceptions.RequestException as e:
                 logging.error("Request failed (attempt %d/%d): %s", attempt + 1, self.max_retries, e)
 

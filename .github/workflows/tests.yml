@@ -20,3 +20,20 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: pytest -q
       - run: mypy src
+
+  javascript:
+    # Page scripts live in static/js now, so a syntax error there is a broken
+    # dashboard that nothing else in CI would catch.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Syntax-check page scripts
+        run: |
+          set -e
+          for f in src/sale_monitor/web/static/js/*.js; do
+            echo "checking $f"
+            node --check "$f"
+          done

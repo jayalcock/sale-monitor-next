@@ -24,8 +24,7 @@ def main():
         # Dry-run: report how many rows would change
         # Count rows where name differs from mapping
         changed = 0
-        import sqlite3
-        with sqlite3.connect(args.history_db) as conn:
+        with ph._conn() as conn:  # noqa: SLF001 - same-package maintenance CLI
             for url, name in name_map.items():
                 cur = conn.execute(
                     "SELECT COUNT(1) FROM price_history WHERE product_url = ? AND product_name <> ?",

@@ -86,6 +86,23 @@ def test_products_list_and_add_duplicate(tmp_path):
     )
     assert r2.status_code == 400
 
+def wait_for_check_all(client, body, timeout=15.0):
+    """Poll a check-all job to completion and return its final payload."""
+    import time as _time
+
+    if body.get("status") == "done":
+        return body
+    job_id = body["job_id"]
+    deadline = _time.monotonic() + timeout
+    while _time.monotonic() < deadline:
+        status = client.get(
+            f"/api/products/check-all/status?job={job_id}").get_json()
+        if status.get("status") in ("done", "error", "stalled", "idle"):
+            return status
+        _time.sleep(0.05)
+    raise AssertionError(f"check-all job {job_id} did not finish in {timeout}s")
+
+
 @patch("sale_monitor.services.price_extractor.PriceExtractor.extract_price", return_value=(7.77, 'manual'))
 def test_check_all_endpoint(_mock_extract, tmp_path):
     client = make_client(tmp_path)
@@ -100,18 +117,24 @@ def test_check_all_endpoint(_mock_extract, tmp_path):
     )
     assert add.status_code == 200
 
-    # Invoke bulk check
+    # Bulk check now runs in the background: 202 + a job id to poll.
     resp = client.post("/api/products/check-all")
-    assert resp.status_code == 200
+    assert resp.status_code == 202
     body = resp.get_json()
     assert body.get("success") is True
-    assert body.get("updated") >= 1
-    assert body.get("failed") >= 0
+    assert body.get("status") == "running"
+    assert body.get("total") >= 1
+
+    final = wait_for_check_all(client, body)
+    assert final["status"] == "done"
+    assert final["updated"] >= 1
+    assert final["failed"] >= 0
+    assert final["completed"] == final["updated"] + final["failed"]
 
     # Products should now have last_checked timestamps
     products = client.get("/api/products").get_json()["items"]
     urls_with_ts = [p for p in products if p.get("last_checked")]
-    assert len(urls_with_ts) >= body.get("updated", 0)
+    assert len(urls_with_ts) >= final["updated"]
 
 
 def test_product_toggle_update_delete(tmp_path):
