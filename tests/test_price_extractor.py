@@ -1,4 +1,8 @@
+from unittest.mock import patch
+
 import pytest
+import requests
+
 from sale_monitor.services.price_extractor import PriceExtractor
 
 class TestPriceExtractor:
@@ -122,3 +126,41 @@ class TestIdentifierExtraction:
         extractor.extract_price_with_currency(url_b, ".price")
         # Must be empty — not stale from product A
         assert extractor.last_identifiers == {}
+
+class TestRetryPolicy:
+    """Retries are for transport failures, not for pages that simply have
+    no price on them."""
+
+    def test_no_refetch_when_the_page_parsed_but_had_no_price(self, requests_mock):
+        requests_mock.get("https://shop.test/p", text="<html><body>no price</body></html>")
+        extractor = PriceExtractor(user_agent="test", timeout=1, max_retries=3)
+        price, source = extractor.extract_price("https://shop.test/p", ".price")
+        assert price is None
+        assert source == ""
+        assert requests_mock.call_count == 1, (
+            f"refetched an identical page {requests_mock.call_count} times")
+
+    def test_transport_failure_still_retries(self, requests_mock):
+        requests_mock.get("https://shop.test/p", exc=requests.exceptions.ConnectTimeout)
+        extractor = PriceExtractor(user_agent="test", timeout=1, max_retries=3)
+        with patch("time.sleep"):
+            price, _ = extractor.extract_price("https://shop.test/p", ".price")
+        assert price is None
+        assert requests_mock.call_count == 3, "transport failures must still retry"
+
+    def test_http_error_still_retries(self, requests_mock):
+        requests_mock.get("https://shop.test/p", status_code=503, text="busy")
+        extractor = PriceExtractor(user_agent="test", timeout=1, max_retries=3)
+        with patch("time.sleep"):
+            price, _ = extractor.extract_price("https://shop.test/p", ".price")
+        assert price is None
+        assert requests_mock.call_count == 3
+
+    def test_a_price_on_the_first_try_fetches_once(self, requests_mock):
+        requests_mock.get("https://shop.test/p",
+                          text='<html><span class="price">$42.00</span></html>')
+        extractor = PriceExtractor(user_agent="test", timeout=1, max_retries=3)
+        price, source = extractor.extract_price("https://shop.test/p", ".price")
+        assert price == 42.00
+        assert source == "manual"
+        assert requests_mock.call_count == 1

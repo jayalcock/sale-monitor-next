@@ -11,6 +11,22 @@ from bs4 import BeautifulSoup
 from sale_monitor.services.auto_detector import PriceAutoDetector
 
 
+# Currency tokens in page text. Bounded so that "cadence" isn't CAD and
+# "plus$5" isn't US$.
+_CAD_TOKEN = re.compile(r"(?<![a-z])ca\$| c\$| cad(?![a-z])")
+_USD_TOKEN = re.compile(r"(?<![a-z])us\$| usd(?![a-z])")
+
+
+def _currency_from_tokens(html: str) -> Optional[str]:
+    """CAD or USD when the text mentions exactly one of them, else None."""
+    body = html.lower()
+    has_ca = bool(_CAD_TOKEN.search(body))
+    has_us = bool(_USD_TOKEN.search(body))
+    if has_ca == has_us:
+        return None
+    return "CAD" if has_ca else "USD"
+
+
 @dataclass
 class ExtractionResult:
     """Outcome of a single price extraction.
@@ -162,10 +178,17 @@ class PriceExtractor:
                     else:
                         logging.warning("Auto-detected selector not found in soup: %s", detected_selector)
 
-                # All methods failed
+                # The page came back fine, it just has no price we can find
+                # (selector rot, a redesign, an out-of-stock layout).  Re-GETting
+                # the identical URL will parse identically, so retrying only
+                # burns ~3s and two more requests against a retailer that may
+                # already be rate-limiting us.  Retries are for transport
+                # failures; the Amazon bot-detection branch above still
+                # re-fetches deliberately, because that response *is* different.
                 logging.warning("Failed to extract price from %s (selector: %s, auto-detection: %s)",
                               url, selector or "none", "failed" if not detected_selector else "parse failed")
-                
+                return None, ""
+
             except requests.exceptions.RequestException as e:
                 logging.error("Request failed (attempt %d/%d): %s", attempt + 1, self.max_retries, e)
 
@@ -241,13 +264,7 @@ class PriceExtractor:
                             source = 'uicom-surcharges'
                     if not detected_currency:
                         # Heuristic body scan if structured tags missing
-                        body_l = html_text.lower()
-                        has_ca = ('ca$' in body_l) or (' cad' in body_l)
-                        has_us = ('us$' in body_l) or (' usd' in body_l)
-                        if has_ca and not has_us:
-                            heuristic_currency = 'CAD'
-                        elif has_us and not has_ca:
-                            heuristic_currency = 'USD'
+                        heuristic_currency = _currency_from_tokens(html_text)
                 except Exception:
                     pass
 
@@ -346,16 +363,9 @@ class PriceExtractor:
 
         # 3.5) Heuristic tokens in body text close enough to pricing
         # Prefer explicit country-prefixed symbols if only one family is present.
-        try:
-            body_l = html.lower()
-            has_ca = ('ca$' in body_l) or (' c$' in body_l) or (' cad' in body_l)
-            has_us = ('us$' in body_l) or (' usd' in body_l)
-            if has_ca and not has_us:
-                return 'CAD'
-            if has_us and not has_ca:
-                return 'USD'
-        except Exception:
-            pass
+        token_currency = _currency_from_tokens(html)
+        if token_currency:
+            return token_currency
 
         # 4) .ca fallback
         if re.search(r'://[^/]+\.ca(?:/|$)', url, re.I):

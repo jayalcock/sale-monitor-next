@@ -34,6 +34,16 @@ def failures():
     return render_template('failures.html')
 
 
+@bp.route('/compare')
+def compare_page():
+    """Competitive comparison page.
+
+    The template and its script existed with no route to reach them; every
+    /api/compare/* endpoint it calls was already live.
+    """
+    return render_template('compare.html')
+
+
 @bp.route('/settings')
 def settings_page():
     return render_template('settings.html')

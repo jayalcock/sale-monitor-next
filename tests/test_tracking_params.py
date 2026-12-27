@@ -100,15 +100,37 @@ class TestTemplatesUseTheSharedSet:
         return app.test_client().get(path).get_data(as_text=True)
 
     def test_pages_receive_the_injected_set(self, tmp_path):
+        # The set now reaches the page as a JSON island that
+        # static/js/tracking-params.js reads (the JS itself lives in a
+        # static file and so can't carry Jinja).
         for path in ('/', '/manage', '/product/detail'):
             html = self._render(tmp_path, path)
-            assert 'SM_TRACKING_PARAMS' in html, path
+            assert 'id="sm-tracking-params"' in html, path
+            assert 'js/tracking-params.js' in html, path
             # A param that exists only in the shared Python set, proving the
             # value came from there rather than a template literal.
             assert 'gbraid' in html, path
+
+    def test_tracking_script_reads_the_island(self):
+        from pathlib import Path
+        src = (Path('src/sale_monitor/web/static/js/tracking-params.js')
+               .read_text(encoding='utf-8'))
+        assert 'sm-tracking-params' in src
+        assert 'SM_IS_TRACKING_PARAM' in src
+        # The canonical list must not be duplicated in the JS.
+        assert 'gclid' not in src
 
     def test_no_template_keeps_its_own_list(self, tmp_path):
         for path in ('/manage', '/product/detail'):
             html = self._render(tmp_path, path)
             assert 'trackingParams = [' not in html, path
             assert "new Set(['gclid'" not in html, path
+
+    def test_no_static_script_keeps_its_own_list(self):
+        from pathlib import Path
+        for js in Path('src/sale_monitor/web/static/js').glob('*.js'):
+            if js.name == 'tracking-params.js':
+                continue
+            src = js.read_text(encoding='utf-8')
+            assert 'trackingParams = [' not in src, js.name
+            assert "new Set(['gclid'" not in src, js.name

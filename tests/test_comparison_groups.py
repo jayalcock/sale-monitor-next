@@ -235,3 +235,21 @@ def test_manual_link_merges_two_existing_groups(tmp_path):
     assert len(manual_groups) == 1
     urls = {it["url"] for it in manual_groups[0]["items"]}
     assert urls == {"https://a.com/w", "https://b.com/w", "https://c.com/w", "https://d.com/w"}
+
+
+def test_only_products_unlink_can_remove_are_removable():
+    """Groups can mix sources, so this is decided per product."""
+    from sale_monitor.domain.models import Product
+    from sale_monitor.web.comparison import build_comparison_groups
+
+    products = [Product(name="csv", url="csv", selector="", group="K")]
+    state = {
+        "auto": {"identifiers": {"mpn": "K"}},
+        "manual": {"group_key": "K"},
+        "csv": {"group_key": "K"},
+        "manual+same-id": {"group_key": "K", "identifiers": {"mpn": "K"}},
+    }
+    (group,) = build_comparison_groups(state, products, "CAD")
+    assert {i["url"]: i["removable"] for i in group["items"]} == {
+        "auto": False, "manual": True, "csv": False, "manual+same-id": False,
+    }

@@ -1,0 +1,16 @@
+.chart-responsive-wrapper {
+    width: 100%;
+    max-width: 100vw;
+    min-height: 220px;
+    height: 400px;
+    position: relative;
+}
+@media (max-width: 576px) {
+    .chart-responsive-wrapper {
+        height: 220px;
+        min-height: 160px;
+    }
+    #price-chart {
+        max-height: 220px !important;
+    }
+}

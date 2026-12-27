@@ -107,6 +107,26 @@ def transport_get(url: str, *, headers=None, timeout=30, stream=False,
                   allow_redirects=allow_redirects)
 
 
+def _is_blocked_ip(ip) -> bool:
+    """True for any address a user-supplied URL must not reach.
+
+    ``not is_global`` is the broad test — it covers ranges the individual
+    flags miss, notably 100.64.0.0/10 (carrier-grade NAT, and what Tailscale
+    hands out, so a peer on the host's tailnet was reachable).  The explicit
+    flags stay because they are *not* a subset of it: a NAT64 address such as
+    ``64:ff9b::7f00:1`` (which embeds 127.0.0.1) counts as global.
+    """
+    return (
+        not ip.is_global
+        or ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
 def is_obviously_non_public_url(url: str) -> bool:
     """Syntax-only screen (no DNS): True for non-http(s) URLs, local
     hostnames, and IP literals in private/loopback/reserved ranges.
@@ -133,14 +153,7 @@ def is_obviously_non_public_url(url: str) -> bool:
         ip = ipaddress.ip_address(hostname)
     except ValueError:
         return False  # a resolvable name; safe_get re-checks what it resolves to
-    return (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_multicast
-        or ip.is_reserved
-        or ip.is_unspecified
-    )
+    return _is_blocked_ip(ip)
 
 
 def is_public_url(url: str) -> bool:
@@ -173,16 +186,39 @@ def is_public_url(url: str) -> bool:
             else:
                 # Unknown family: reject
                 return False
-            if (
-                ip.is_private
-                or ip.is_loopback
-                or ip.is_link_local
-                or ip.is_multicast
-                or ip.is_reserved
-            ):
+            if _is_blocked_ip(ip):
                 return False
         except (ValueError, OSError):
             return False
+    return True
+
+
+def connected_ip_is_public(resp) -> bool:
+    """Check the address the connection actually used.
+
+    ``is_public_url`` resolves the hostname, and the transport then resolves
+    it again independently — a short-TTL record can answer the check with a
+    public address and the fetch with an internal one.  The transport gives
+    us no way to pin the resolved address (curl_cffi exposes neither
+    ``resolve`` nor raw curl options), so instead we check what it connected
+    to and discard the response if it was internal.  The bytes were read,
+    but nothing parses, stores or returns them.
+
+    Returns True when the peer address is public *or* unavailable — plain
+    ``requests`` does not reliably expose it, and refusing every fetch on
+    that path would break the fallback transport entirely.
+    """
+    peer = getattr(resp, 'primary_ip', None)
+    if not peer:
+        return True
+    try:
+        ip = ipaddress.ip_address(str(peer).strip('[]'))
+    except ValueError:
+        return True
+    if _is_blocked_ip(ip):
+        logger.warning("Blocked fetch: %s resolved to non-public address %s",
+                       getattr(resp, 'url', '?'), peer)
+        return False
     return True
 
 
@@ -201,6 +237,9 @@ def safe_get(url: str, *, headers=None, timeout=30, stream=False,
             return None
         resp = transport_get(current, headers=headers, timeout=timeout,
                              stream=stream, allow_redirects=False)
+        if not connected_ip_is_public(resp):
+            resp.close()
+            return None
         if resp.status_code in (301, 302, 303, 307, 308):
             location = resp.headers.get('Location')
             resp.close()
