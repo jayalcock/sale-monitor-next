@@ -14,6 +14,7 @@ from sale_monitor.services.exchange_rates import ExchangeRateService
 from sale_monitor.services.price_check import PriceCheckService
 from sale_monitor.services.price_extractor import PriceExtractor
 from sale_monitor.services.product_images import ImageService
+from sale_monitor.services.retailer_search import RetailerSearch
 from sale_monitor.storage.config_store import get_base_currency
 from sale_monitor.storage.price_history import PriceHistory
 from sale_monitor.storage.product_store import ProductStore
@@ -82,6 +83,7 @@ def create_app():
             require_public_urls=True,
         ),
     )
+    flask_app.config['_RETAILER_SEARCH'] = RetailerSearch(flask_app.config['_CHECK_SERVICE'])
     flask_app.config['_IMAGE_SERVICE'] = ImageService(
         user_agent=flask_app.config['USER_AGENT'],
         timeout=flask_app.config['TIMEOUT'],
@@ -162,8 +164,9 @@ def create_app():
     # --------------- Blueprints ---------------
     from sale_monitor.web.routes import (alerts, compare, health, history,
                                          images, pages, products, purchases,
-                                         settings)
-    for module in (pages, products, history, alerts, compare, settings, health, images, purchases):
+                                         retailers, settings)
+    for module in (pages, products, history, alerts, compare, settings, health, images, purchases,
+                   retailers):
         flask_app.register_blueprint(module.bp)
 
     return flask_app

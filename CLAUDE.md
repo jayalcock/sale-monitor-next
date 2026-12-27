@@ -47,9 +47,9 @@ mypy src
 
 **Layer structure:**
 - `domain/models.py` — Product dataclass
-- `services/` — Business logic: `price_check.py` (the shared extract→currency→convert→record pipeline used by CLI and web), `price_extractor.py` (fetch + CSS selector extraction, returns `ExtractionResult`), `auto_detector.py` (60+ hardcoded selectors for major retailers), `notifications.py` (SMTP with retry), `exchange_rates.py` (currency conversion), `webhooks.py` (Discord/Slack), `product_images.py` (image discovery/resize/cache + warmup), `http_safety.py` (SSRF-safe fetching for user-supplied URLs)
+- `services/` — Business logic: `price_check.py` (the shared extract→currency→convert→record pipeline used by CLI and web), `price_extractor.py` (fetch + CSS selector extraction, returns `ExtractionResult`), `auto_detector.py` (60+ hardcoded selectors for major retailers), `notifications.py` (SMTP with retry), `exchange_rates.py` (currency conversion), `webhooks.py` (Discord/Slack), `product_images.py` (image discovery/resize/cache + warmup), `http_safety.py` (SSRF-safe fetching for user-supplied URLs), `retailer_search.py` (finds a product at other stores with Claude's web search)
 - `storage/` — Persistence: `product_store.py` and `price_history.py` (SQLite in TRUNCATE journal mode; all timestamps and cutoffs are UTC ISO strings; open connections only via `storage/sqlite_util.py` — a bare `sqlite3.connect` writes in `delete` journal mode, which this deployment rejects), `json_state.py` (transient cooldown state; use `mutate_state` for read-modify-write so concurrent writers don't clobber each other), `csv_products.py` (import/export), `config_store.py` (settings JSON — git-ignored because it can hold SMTP/webhook secrets; parsed result cached by mtime, `save_config` busts it), `migrations.py` (schema versioning), `file_lock.py` (fcntl-based)
-- `web/routes/` — Blueprints: pages, products, history, alerts, compare, settings, health, images, purchases. Anything that can outlast the 30s gunicorn worker timeout (a full price sweep) must run as a background job via `storage/job_store.py` and be polled, not awaited in-request
+- `web/routes/` — Blueprints: pages, products, history, alerts, compare, settings, health, images, purchases, retailers. Anything that can outlast the 30s gunicorn worker timeout (a full price sweep) must run as a background job via `storage/job_store.py` and be polled, not awaited in-request
 - `web/static/js|css/` — Page scripts and styles (one file per template, plus shared `app.js`/`app.css`). Templates reference them via the `asset()` Jinja global, which appends an mtime cache-buster; never inline a page's JS back into a template. Server-side values reach that JS through a JSON island (see `#sm-tracking-params` in `base.html`), because static files are not rendered by Jinja
 - `web/helpers.py` — mtime-cached state/product readers, pagination, alerts-cache invalidation
 - `web/auth.py` — Optional API key authentication (X-API-Key header only)
@@ -78,6 +78,13 @@ mypy src
 - Background-job state goes in SQLite, never process memory: gunicorn runs two
   workers, so the request that starts a job and the one that polls it usually
   land on different ones.
+- "Find other retailers" spends API credits, so it runs only on a button press,
+  once at a time per product, and its result is stored in the job record for a
+  week. Claude only proposes links: a link must have been in its search results,
+  and the app fetches the page itself for the price and identifiers. Nothing is
+  tracked without the user's click
+- Compare groups join products that share *any* identifier (`domain/identifiers.py`
+  normalizes barcodes); a digits-only SKU counts only when there is no MPN or barcode
 - Shared front-end helpers belong in `static/js/app.js` (loaded on every page).
   A page script must not define a function `app.js` already defines — both run
   in the same global scope and the last one loaded silently wins.

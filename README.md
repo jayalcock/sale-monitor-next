@@ -180,8 +180,23 @@ python -m sale_monitor.cli.main --export-csv history_export.csv
 | `LOG_LEVEL` | INFO | Logging level (DEBUG, INFO, WARNING, ERROR) |
 | `PREFER_DETECTED_CURRENCY` | 1 | When 1/true (default), prefer currency detected from the product page HTML over the CSV-configured currency. Set to 0/false to always use the configured currency. |
 | `FAILURE_ALERT_CONSECUTIVE` | 3 | Email an alert when a product's price check fails this many times in a row (selector rot / site redesign detection). 0 disables. |
+| `ANTHROPIC_API_KEY` | - | Turns on "Find other retailers" on the product page (see below). |
+| `RETAILER_SEARCH_MODEL` | claude-haiku-5-5 | Claude model used for that search. |
+| `RETAILER_SEARCH_COUNTRY` | CA | Two-letter country whose retailers to prefer. |
 | `API_KEY` | - | When set, write API endpoints require this key in the `X-API-Key` header. Save the key on the dashboard Settings page so the UI sends it automatically. |
 | `API_KEY_READ_REQUIRED` | 0 | When 1/true, read endpoints require the API key too. |
+
+### Find other retailers
+
+The product page can look for the same product at other stores. Claude searches
+the web, the app opens each page it suggests to read the price and compare
+barcodes and part numbers, and you choose which ones to track. Tracked matches
+appear together on the Compare page.
+
+It needs `ANTHROPIC_API_KEY`. Each search is billed to that Anthropic account
+(at most 5 web searches plus tokens) and sends the product's name and
+identifiers to Anthropic. It only runs when you press the button; price checks
+never use it. Results are kept for a week, so reopening them is free.
 
 ### API Authentication
 

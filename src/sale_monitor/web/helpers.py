@@ -1,6 +1,7 @@
 """Shared helpers for the web blueprints: caches, pagination, errors."""
 import logging
 import os
+import sqlite3
 import time
 
 from flask import current_app, jsonify, request
@@ -167,6 +168,21 @@ def currencies_in_use(base_currency: str) -> set:
         if cur != base_currency:
             in_use.add(cur)
     return in_use
+
+
+# ── background jobs ────────────────────────────────────────────────────────
+
+def finish_job(jobs, job_id, **fields):
+    """Close the job record, retrying: a row left 'running' would block
+    further jobs of its kind until it goes stale."""
+    for attempt in range(3):
+        try:
+            jobs.finish(job_id, **fields)
+            return
+        except sqlite3.Error as e:
+            logger.error("job %s: could not record the result (attempt %d): %s",
+                         job_id, attempt + 1, e)
+            time.sleep(1)
 
 
 # ── request helpers ────────────────────────────────────────────────────────

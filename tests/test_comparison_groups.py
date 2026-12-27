@@ -253,3 +253,42 @@ def test_only_products_unlink_can_remove_are_removable():
     assert {i["url"]: i["removable"] for i in group["items"]} == {
         "auto": False, "manual": True, "csv": False, "manual+same-id": False,
     }
+
+
+def _groups(state, products=()):
+    from sale_monitor.web.comparison import build_comparison_groups
+    return {frozenset(i["url"] for i in g["items"]): g
+            for g in build_comparison_groups(state, list(products), "CAD")}
+
+
+def test_any_shared_identifier_groups_products():
+    """Shops publish different subsets of a product's identifiers."""
+    got = _groups({
+        "a": {"identifiers": {"sku": "210000105602", "gtin": "5061018775583"}},
+        "b": {"identifiers": {"sku": "EXP-T16", "gtin13": "5061018775583"}},
+        "c": {"identifiers": {"mpn": "M1"}},
+        "d": {"identifiers": {"gtin": "4006381333931", "mpn": "M1"}},
+        "e": {"identifiers": {"gtin": "4006381333931"}},
+    })
+    assert set(got) == {frozenset("ab"), frozenset("cde")}
+    assert got[frozenset("ab")]["group_key"] == "5061018775583"
+
+
+def test_store_stock_numbers_do_not_group_products():
+    assert _groups({
+        "a": {"identifiers": {"sku": "10001", "mpn": "M1"}},
+        "b": {"identifiers": {"sku": "10001", "gtin": "4006381333931"}},
+    }) == {}
+
+
+def test_manual_link_keeps_products_matched_by_identifier():
+    """Linking a new store to one member must not pull it out of its group."""
+    got = _groups({
+        "a": {"identifiers": {"mpn": "M1"}},
+        "b": {"identifiers": {"mpn": "M1"}, "group_key": "manual:x"},
+        "c": {"group_key": "manual:x"},
+    })
+    (group,) = got.values()
+    assert len(group["items"]) == 3 and group["group_key"] == "manual:x"
+    assert {i["url"]: i["removable"] for i in group["items"]} == {
+        "a": False, "b": False, "c": True}
