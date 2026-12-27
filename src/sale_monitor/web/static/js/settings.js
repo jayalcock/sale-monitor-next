@@ -62,11 +62,11 @@ function renderWebhooks(webhooks) {
             <div class="flex-1 grid grid-cols-1 sm:grid-cols-4 gap-3 w-full">
                 <div>
                     <label class="block text-xs text-gray-400">Name</label>
-                    <input type="text" class="wh-name mt-1 block w-full rounded-md bg-gray-800 border-gray-600 text-white px-2 py-1.5 border text-sm" value="${escapeAttr(wh.name || '')}">
+                    <input type="text" onchange="refreshDefaultChannels()" class="wh-name mt-1 block w-full rounded-md bg-gray-800 border-gray-600 text-white px-2 py-1.5 border text-sm" value="${escapeAttr(wh.name || '')}">
                 </div>
                 <div>
                     <label class="block text-xs text-gray-400">Type</label>
-                    <select class="wh-type mt-1 block w-full rounded-md bg-gray-800 border-gray-600 text-white px-2 py-1.5 border text-sm">
+                    <select onchange="refreshDefaultChannels()" class="wh-type mt-1 block w-full rounded-md bg-gray-800 border-gray-600 text-white px-2 py-1.5 border text-sm">
                         <option value="discord"${wh.type === 'discord' ? ' selected' : ''}>Discord</option>
                         <option value="slack"${wh.type === 'slack' ? ' selected' : ''}>Slack</option>
                     </select>
@@ -89,17 +89,19 @@ function renderWebhooks(webhooks) {
 }
 
 function addWebhook() {
+    const defaults = collectDefaultChannels();
     const webhooks = collectWebhooks();
     webhooks.push({name: '', type: 'discord', url: '', enabled: false});
     renderWebhooks(webhooks);
-    renderDefaultChannels(null);
+    renderDefaultChannels({webhooks, default_channels: defaults});
 }
 
 function removeWebhook(index) {
+    const defaults = collectDefaultChannels();
     const webhooks = collectWebhooks();
     webhooks.splice(index, 1);
     renderWebhooks(webhooks);
-    renderDefaultChannels(null);
+    renderDefaultChannels({webhooks, default_channels: defaults});
 }
 
 function collectWebhooks() {
@@ -112,12 +114,24 @@ function collectWebhooks() {
     }));
 }
 
+// Id a webhook is stored under in default_channels; the monitor matches on it.
+function channelId(wh) {
+    return wh.name || wh.type;
+}
+
+// Ticked channels under their current names. The checkboxes are in the order
+// renderDefaultChannels() draws them, so a renamed webhook keeps its tick.
+function collectDefaultChannels() {
+    const boxes = document.querySelectorAll('#default-channels input[type="checkbox"]');
+    return ['smtp', ...collectWebhooks().map(channelId)].filter((_, i) => boxes[i] && boxes[i].checked);
+}
+
+function refreshDefaultChannels() {
+    renderDefaultChannels({webhooks: collectWebhooks(), default_channels: collectDefaultChannels()});
+}
+
 function collectFormData() {
     const webhooks = collectWebhooks();
-    const defaultChannels = [];
-    document.querySelectorAll('#default-channels input[type="checkbox"]:checked').forEach(cb => {
-        defaultChannels.push(cb.value);
-    });
     return {
         smtp: {
             server: document.getElementById('smtp-server').value.trim(),
@@ -130,18 +144,18 @@ function collectFormData() {
             use_starttls: document.getElementById('smtp-starttls').checked,
         },
         webhooks: webhooks,
-        default_channels: defaultChannels,
+        default_channels: collectDefaultChannels(),
     };
 }
 
 function renderDefaultChannels(cfg) {
     const container = document.getElementById('default-channels');
-    const webhooks = cfg ? (cfg.webhooks || []) : collectWebhooks();
-    const defaults = cfg ? (cfg.default_channels || []) : [];
+    const webhooks = cfg.webhooks || [];
+    const defaults = cfg.default_channels || [];
 
     const channels = [{id: 'smtp', label: 'Email (SMTP)'}];
     webhooks.forEach(wh => {
-        if (wh.name) channels.push({id: wh.name, label: wh.name + ' (' + wh.type + ')'});
+        channels.push({id: channelId(wh), label: channelId(wh) + ' (' + wh.type + ')'});
     });
 
     container.innerHTML = channels.map(ch => `

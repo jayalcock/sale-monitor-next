@@ -148,7 +148,7 @@ def build_notifiers_from_config(webhooks: List[Dict[str, Any]]) -> List[WebhookN
         if not wh.get("enabled") or not wh.get("url"):
             continue
         wh_type = wh.get("type", "").lower()
-        name = wh.get("name", wh_type)
+        name = wh.get("name") or wh_type
         url = wh["url"]
         if wh_type == "discord":
             notifiers.append(DiscordWebhookNotifier(name=name, url=url))

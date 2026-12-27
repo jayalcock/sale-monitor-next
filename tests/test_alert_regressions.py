@@ -210,6 +210,37 @@ def test_product_channels_are_honoured(monitor, monkeypatch, wanted, active, exp
     assert [r.channel for r in [m.email, *hooks] if r.sent] == expected
 
 
+@pytest.mark.parametrize("defaults,own,email_on,expected", [
+    (["Deals"], [], True, ["Deals"]),
+    (["smtp"], [], True, ["smtp"]),
+    (["smtp", "Other"], [], True, ["smtp", "Other"]),
+    (["Deals"], ["smtp"], True, ["smtp"]),       # the product's own choice wins
+    (["Deals"], ["discord"], True, ["Deals", "Other"]),  # own channels are types
+    ([], [], True, ["smtp", "Deals", "Other"]),
+    (["smtp"], [], False, ["Deals", "Other"]),   # chosen default is off
+    (["Gone"], [], True, ["smtp", "Deals", "Other"]),
+    (None, [], True, ["smtp", "Deals", "Other"]),  # never saved
+])
+def test_default_channels_apply_without_own_channels(
+        monitor, monkeypatch, defaults, own, email_on, expected):
+    hooks = [Recorder("discord"), Recorder("discord")]
+    hooks[0].name, hooks[1].name = "Deals", "Other"
+    monkeypatch.setattr(cli, "build_notifiers_from_config", lambda cfg: hooks)
+    m = monitor(target_price=90, notification_channels=own)
+    m.smtp = SimpleNamespace(enable=email_on)
+    notif = {} if defaults is None else {"default_channels": defaults}
+    m.config.write_text(json.dumps({"notifications": notif}))
+    m.check(80)
+    assert [r.name for r in [m.email, *hooks] if r.sent] == expected
+
+
+def test_unnamed_webhook_goes_by_its_type():
+    """The Settings page lists it that way, so a tick must match."""
+    hook, = cli.build_notifiers_from_config(
+        [{"name": "", "type": "discord", "url": "https://h", "enabled": True}])
+    assert hook.name == "discord"
+
+
 def _save_smtp(m, **smtp):
     m.config.write_text(json.dumps({"notifications": {"smtp": smtp}}))
 
