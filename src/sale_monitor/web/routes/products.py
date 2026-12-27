@@ -4,7 +4,6 @@ import logging
 import re
 import sqlite3
 import threading
-import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -25,8 +24,8 @@ from sale_monitor.storage.json_state import delete_state_entry, mutate_state
 from sale_monitor.utils import utcnow_iso
 from sale_monitor.web.auth import require_api_key, require_api_key_for_reads
 from sale_monitor.web.extensions import rate_limit
-from sale_monitor.web.helpers import (config_file, get_check_service,
-                                      get_ex_service, get_history,
+from sale_monitor.web.helpers import (config_file, finish_job,
+                                      get_check_service, get_ex_service, get_history,
                                       get_job_store, get_product_store,
                                       get_state_cache, invalidate_alerts_cache,
                                       paginate, safe_error, state_file)
@@ -193,19 +192,6 @@ def api_check_product():
 CHECK_ALL_KIND = 'check_all'
 
 
-def _finish_job(jobs, job_id, **fields):
-    """Close the job record, retrying: a row left 'running' would block
-    further sweeps until it goes stale."""
-    for attempt in range(3):
-        try:
-            jobs.finish(job_id, **fields)
-            return
-        except sqlite3.Error as e:
-            logger.error("check-all job %s: could not record the result "
-                         "(attempt %d): %s", job_id, attempt + 1, e)
-            time.sleep(1)
-
-
 def _run_check_all(app, job_id, products, invalid=0):
     """Check every product, reporting progress into the job store.
 
@@ -275,9 +261,9 @@ def _run_check_all(app, job_id, products, invalid=0):
 
         counts = dict(completed=updated + failed, updated=updated, failed=failed)
         if error is None:
-            _finish_job(jobs, job_id, detail='', **counts)
+            finish_job(jobs, job_id, detail='', **counts)
         else:
-            _finish_job(jobs, job_id, status='error', error=str(error), **counts)
+            finish_job(jobs, job_id, status='error', error=str(error), **counts)
 
 
 @bp.route('/api/products/check-all', methods=['POST'])

@@ -171,3 +171,60 @@ def test_product_page_discount_threshold(threshold, shown):
       ctx.loadProductInfo('https://a.com/p');
       settle().then(() => out(els['current-status']?.innerHTML || ''));""")
     assert f"Discount Threshold:</strong> {shown}</p>" in got
+
+
+RETAILERS = r"""
+ctx.RESOLVED_URL = 'https://a.com/1'; ctx.getUrlParameter = () => null;
+load('app.js'); load('retailers.js');
+const sent = [], toasts = [];
+ctx.showError = m => toasts.push(m); ctx.showSuccess = m => toasts.push(m);
+let status = {}, fail = {};
+reply = async (url, o) => {
+  if (o) sent.push([url, JSON.parse(o.body)]);
+  const bad = o && fail[url];
+  return {ok: !bad, status: bad ? 500 : 200, json: async () => bad ? {error: bad} : (o ? {status: 'running', success: true} : status)};
+};
+const body = () => els['retailers-body'].innerHTML;
+"""
+
+
+def _candidate(**kw):
+    return {"url": "https://b.com/o'b", "name": EVIL, "reason": EVIL, "retailer": "b.com",
+            "price": 5, "currency": "USD", "price_in_base": 7, "base_currency": "CAD",
+            "match": "barcode", "tracked": False, **kw}
+
+
+def _done(*candidates, group=None):
+    return json.dumps({"status": "done", "finished_at": "2026-01-01T00:00:00+00:00",
+                       "group": group, "candidates": list(candidates)})
+
+
+def test_retailer_results_are_escaped_and_only_priced_ones_can_be_tracked():
+    data = _done(_candidate(), _candidate(price=None), _candidate(tracked=True))
+    got = run(RETAILERS + f"(async () => {{ status = {data}; await ctx.openRetailerDialog('https://a.com/1'); out({{h: body(), sent}}); }})();")
+    assert got["sent"] == []  # a stored result must not start a paid search
+    assert "<img src=x" not in got["h"]
+    assert got["h"].count("trackRetailer(") == 1
+    assert "$5.00 USD (~$7.00 CAD)" in got["h"] and "could not be read" in got["h"]
+
+
+def test_first_open_starts_one_search():
+    got = run(RETAILERS + "(async () => { status = {status:'idle'}; await ctx.openRetailerDialog('https://a.com/1'); out({h: body(), sent}); })();")
+    assert got["sent"] == [["/api/product/find-retailers", {"url": "https://a.com/1"}]]
+    assert "Searching the web" in got["h"]
+
+
+@pytest.mark.parametrize("group, fail, calls, toast", [
+    (None, {}, ["/api/product/add", "/api/compare/link"], "Now tracking"),
+    ("lights", {}, ["/api/product/add"], "Now tracking"),
+    (None, {"/api/product/add": "exists"}, ["/api/product/add"], "Could not add it: exists"),
+    (None, {"/api/compare/link": "x"}, ["/api/product/add", "/api/compare/link"], "but not grouped"),
+])
+def test_tracking_a_retailer(group, fail, calls, toast):
+    got = run(RETAILERS + f"""(async () => {{ status = {_done(_candidate(), group=group)};
+      await ctx.openRetailerDialog('https://a.com/1'); fail = {json.dumps(fail)};
+      await ctx.trackRetailer(0); out({{sent, toasts}}); }})();""")
+    assert [c[0] for c in got["sent"]] == calls
+    assert got["sent"][0][1]["group"] == group
+    assert got["sent"][0][1]["currency"] == "USD"
+    assert toast in got["toasts"][0]

@@ -79,7 +79,7 @@ def test_missing_asset_still_renders_a_url(tmp_path):
 
 @pytest.mark.parametrize("name", [
     "js/app.js", "js/api-key.js", "js/tracking-params.js", "js/index.js",
-    "js/manage.js", "js/product-detail.js", "js/settings.js",
+    "js/manage.js", "js/product-detail.js", "js/retailers.js", "js/settings.js",
     "css/app.css", "css/index.css",
 ])
 def test_extracted_assets_are_present_and_jinja_free(name):
@@ -115,7 +115,7 @@ class TestNoDuplicateGlobals:
 
     @pytest.mark.parametrize("page", [
         "index.js", "manage.js", "product-detail.js", "alerts.js",
-        "failures.js", "savings.js", "settings.js", "compare.js",
+        "failures.js", "savings.js", "settings.js", "compare.js", "retailers.js",
     ])
     def test_page_script_does_not_shadow_a_shared_global(self, page):
         shared = set()

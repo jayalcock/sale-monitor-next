@@ -124,3 +124,6 @@ body {
 .sm-confirm-ok:hover { background: #ef4444; }
 .sm-confirm-ok.primary { background: #0ea5e9; }
 .sm-confirm-ok.primary:hover { background: #38bdf8; }
+
+/* Find other retailers dialog */
+.sm-retailers-box { max-width: 640px; max-height: 85vh; overflow-y: auto; }

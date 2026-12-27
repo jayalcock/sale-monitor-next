@@ -134,6 +134,16 @@ class JobStore:
             return None
         return _with_liveness(row)
 
+    def latest(self, kind: str) -> Optional[Dict[str, Any]]:
+        """The most recently started job of *kind*, whatever its status."""
+        with sqlite_util.connection(self.db_path) as conn:
+            conn.row_factory = _dict_factory
+            row = conn.execute(
+                "SELECT * FROM jobs WHERE kind = ? ORDER BY started_at DESC LIMIT 1",
+                (kind,),
+            ).fetchone()
+        return _with_liveness(row) if row else None
+
     def active(self, kind: str) -> Optional[Dict[str, Any]]:
         """The currently-running job of *kind*, if one is genuinely alive.
 

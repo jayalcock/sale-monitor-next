@@ -18,6 +18,7 @@
     <div></div>
     <div class="flex items-center gap-2">
         <button id="update-price-btn" class="inline-flex items-center px-3 py-2 rounded-md bg-primary-600 text-white hover:bg-primary-700 text-sm font-medium" title="Check price now">🔄 Update Price</button>
+        <button id="find-retailers-btn" class="inline-flex items-center px-3 py-2 rounded-md border border-gray-600 text-gray-200 hover:bg-gray-700 text-sm font-medium" title="Search the web for this product at other stores">Find other retailers</button>
         <div id="nav-buttons" style="display: none;">
             <button id="prev-btn" class="inline-flex items-center px-3 py-2 rounded-md border border-gray-600 text-gray-200 hover:bg-gray-700 text-sm font-medium" title="Previous product">&larr; Previous</button>
             <span id="product-position" class="mx-2 text-gray-400 text-sm"></span>
@@ -125,4 +126,5 @@
 
 {% block extra_scripts %}
 <script src="{{ asset('js/product-detail.js') }}"></script>
+<script src="{{ asset('js/retailers.js') }}"></script>
 {% endblock %}
