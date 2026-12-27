@@ -257,7 +257,7 @@ function loadProductInfo(url) {
             const statusHtml = `
                 <p><strong>Current Price:</strong> ${formatPriceDetailed(product)}</p>
                 <p><strong>Target Price:</strong> ${product.target_price != null ? '$' + parseFloat(product.target_price).toFixed(2) + ' ' + (product.configured_currency || 'CAD') : 'N/A'}</p>
-                <p><strong>Discount Threshold:</strong> ${product.discount_threshold}%</p>
+                <p><strong>Discount Threshold:</strong> ${product.discount_threshold != null ? product.discount_threshold + '%' : 'N/A'}</p>
                 <p><strong>Last Checked:</strong> <span title="${formatDate(product.last_checked)}">${timeAgo(product.last_checked)}</span></p>
                 <p><strong>Status:</strong> <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${product.enabled ? 'bg-green-700 text-green-100' : 'bg-gray-600 text-gray-100'}">${product.enabled ? 'Enabled' : 'Disabled'}</span></p>
                 ${selectorInfo}
