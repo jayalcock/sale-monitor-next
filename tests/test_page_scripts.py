@@ -110,6 +110,28 @@ def test_webhook_controls_survive_any_name():
     assert got["values"].count(EVIL) == 2 and 'https://h.com/"x' in got["values"]
 
 
+def test_default_channel_ticks_survive_webhook_edits():
+    got = run("""
+      load('app.js'); load('settings.js');
+      let hooks = [{name:'A', type:'discord'}, {name:'B', type:'slack'}];
+      const boxes = () => [...els['default-channels'].innerHTML.matchAll(/value="([^"]*)"[^>]*>/g)]
+        .map(m => ({value: m[1], checked: / checked/.test(m[0])}));
+      const ticked = () => boxes().filter(b => b.checked).map(b => b.value);
+      ctx.document.querySelectorAll = s => s.startsWith('#default-channels') ? boxes() : [];
+      ctx.collectWebhooks = () => hooks.map(h => ({...h}));
+      ctx.renderWebhooks = w => { hooks = w; };
+      ctx.document.getElementById = id => els[id] || (els[id] = Object.assign(mk(), {value: ''}));
+      ctx.renderDefaultChannels({webhooks: hooks, default_channels: ['B']});
+      const r = {start: ticked()};
+      ctx.addWebhook(); r.added = ticked(); r.boxes = boxes().length;
+      hooks[1].name = 'B2'; r.saved = ctx.collectFormData().default_channels;
+      ctx.refreshDefaultChannels(); r.renamed = ticked();
+      ctx.removeWebhook(0); r.removedOther = ticked();
+      ctx.removeWebhook(0); r.removedTicked = ticked(); out(r);""")
+    assert got == {"start": ["B"], "added": ["B"], "boxes": 4, "saved": ["B2"],
+                   "renamed": ["B2"], "removedOther": ["B2"], "removedTicked": []}
+
+
 def test_poll_survives_a_server_error():
     got = run("""
       load('app.js'); load('index.js'); ctx.doFullRefresh = () => {};

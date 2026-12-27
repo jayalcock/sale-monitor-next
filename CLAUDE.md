@@ -91,7 +91,10 @@ mypy src
 - Price extraction tries user CSS selector first, then falls back to auto-detection
 - Currency detected from page (JSON-LD, meta tags, Shopify data), falls back to CSV value, then base currency config (default CAD)
 - Per-product alert rules: target, discount, any_change, price_drop, below_avg
-- Per-product notification channel overrides and cooldown settings
+- Per-product notification channel overrides and cooldown settings. Products
+  without their own channels use `default_channels` from the Settings page;
+  products store channel *types*, the defaults store "smtp" or webhook *names*.
+  If nothing is chosen, or nothing chosen is active, every active channel is used
 - Notifications are gated on beating the last alerted price, which is checked
   *before* cooldown. Once a product has alerted once, `notification_cooldown_hours`
   only applies as a fallback when state holds no `last_notification_price`:

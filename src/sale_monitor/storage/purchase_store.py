@@ -1,7 +1,7 @@
 """SQLite-backed purchase tracking for savings calculation."""
 import sqlite3
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import ContextManager, List, Optional
 
 from sale_monitor.storage import sqlite_util
 
@@ -12,9 +12,9 @@ class PurchaseStore:
     def __init__(self, db_path: str):
         self.db_path = db_path
 
-    def _connect(self) -> sqlite3.Connection:
-        """Open a configured connection (see ``storage.sqlite_util``)."""
-        return sqlite_util.connect(self.db_path, row_factory=sqlite3.Row)
+    def _connect(self) -> ContextManager[sqlite3.Connection]:
+        """Configured connection that commits and closes on exit."""
+        return sqlite_util.connection(self.db_path, row_factory=sqlite3.Row)
 
     def record_purchase(
         self,

@@ -144,20 +144,23 @@ def _smtp_from_settings(notif_cfg):
     )
 
 
-def _select_channels(p, email_enabled, webhook_notifiers):
-    """Return (use_email, webhooks) for *p*, honouring its channel overrides.
+def _select_channels(p, email_enabled, webhook_notifiers, default_channels=()):
+    """Return (use_email, webhooks) for *p*.
 
-    No override means every active channel. If none of the chosen channels is
-    active, every active one is used: a misrouted alert beats a silent one.
+    A product's own channels are types ("smtp", "discord", "slack"). Without
+    any, the Settings page defaults apply: "smtp" or a webhook's name. With
+    neither, or if none of the chosen channels is active, every active one is
+    used: a misrouted alert beats a silent one.
     """
-    wanted = set(p.notification_channels or [])
+    own = set(p.notification_channels or [])
+    wanted = own or set(default_channels or [])
     if not wanted:
         return email_enabled, webhook_notifiers
     use_email = email_enabled and "smtp" in wanted
-    hooks = [n for n in webhook_notifiers if n.channel in wanted]
+    hooks = [n for n in webhook_notifiers if (n.channel if own else n.name) in wanted]
     if not use_email and not hooks and (email_enabled or webhook_notifiers):
         logging.warning(
-            f"{p.name}: none of its channels ({', '.join(sorted(wanted))}) is active; "
+            f"{p.name}: none of its {'own' if own else 'default'} channels ({', '.join(sorted(wanted))}) is active; "
             "using all active channels"
         )
         return email_enabled, webhook_notifiers
@@ -229,7 +232,8 @@ def run_maintenance(args, history, store):
         logging.error(f"Database vacuum failed: {e}")
 
 
-def _dispatch_notifications(pending, smtp_cfg, notifier, webhook_notifiers):
+def _dispatch_notifications(pending, smtp_cfg, notifier, webhook_notifiers,
+                            default_channels=()):
     """Send queued alerts in parallel and record which ones landed.
 
     Dispatch to each product's channels (see ``_select_channels``).  State
@@ -251,7 +255,8 @@ def _dispatch_notifications(pending, smtp_cfg, notifier, webhook_notifiers):
             triggered_by=triggered_by or "rule",
         )
         sent_any = False
-        use_email, hooks = _select_channels(p, smtp_cfg.enable, webhook_notifiers)
+        use_email, hooks = _select_channels(
+            p, smtp_cfg.enable, webhook_notifiers, default_channels)
         if use_email:
             try:
                 notifier.send_sale_notification(**payload)
@@ -421,7 +426,8 @@ def check_prices(args, smtp_cfg, notifier, service=None, history=None, store=Non
     # alerting product* to the cycle while every later product waited.
     if pending_notifications:
         _dispatch_notifications(
-            pending_notifications, smtp_cfg, notifier, webhook_notifiers)
+            pending_notifications, smtp_cfg, notifier, webhook_notifiers,
+            notif_cfg.get('default_channels'))
 
     # Save state once, merging against the current file contents so writes
     # from the web app during this cycle survive.

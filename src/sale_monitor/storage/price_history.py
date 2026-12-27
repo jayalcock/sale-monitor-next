@@ -4,6 +4,7 @@ SQLite-based storage for historical price data.
 import csv
 import logging
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -54,7 +55,7 @@ class PriceHistory:
         misread as corruption and quarantining the shared products table.
         """
         try:
-            with sqlite3.connect(self.db_path, timeout=5.0) as conn:
+            with closing(sqlite3.connect(self.db_path, timeout=5.0)) as conn:
                 row = conn.execute("PRAGMA integrity_check").fetchone()
                 return "ok" if (row and row[0] == "ok") else "corrupt"
         except sqlite3.DatabaseError as e:

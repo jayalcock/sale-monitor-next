@@ -6,7 +6,7 @@ CSV is retained only as an import/export format.
 import logging
 import sqlite3
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import ContextManager, List, Optional
 
 from sale_monitor.domain.models import Product
 from sale_monitor.storage import sqlite_util
@@ -21,9 +21,9 @@ class ProductStore:
         self.db_path = db_path
         self._ensure_table()
 
-    def _connect(self) -> sqlite3.Connection:
-        """Open a configured connection (see ``storage.sqlite_util``)."""
-        return sqlite_util.connect(self.db_path, row_factory=sqlite3.Row)
+    def _connect(self) -> ContextManager[sqlite3.Connection]:
+        """Configured connection that commits and closes on exit."""
+        return sqlite_util.connection(self.db_path, row_factory=sqlite3.Row)
 
     def _ensure_table(self):
         with self._connect() as conn:

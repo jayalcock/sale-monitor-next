@@ -13,7 +13,7 @@ Config file structure example:
       "from_email": "", "to_email": "", "enabled": false, "use_starttls": true
     },
     "webhooks": [],
-    "default_channels": ["smtp"]
+    "default_channels": []
   }
 }
 """
@@ -45,7 +45,7 @@ NOTIFICATION_DEFAULTS: Dict[str, Any] = {
         "use_starttls": True,
     },
     "webhooks": [],
-    "default_channels": ["smtp"],
+    "default_channels": [],  # none chosen = every active channel
 }
 
 
