@@ -139,3 +139,25 @@ def test_connection_after_a_wait_is_fully_configured(setup, monkeypatch):
 
 def test_deploy_never_sends_local_backups():
     assert "--exclude 'data/backups/'" in Path("deploy.sh").read_text()
+
+
+def test_stores_close_every_connection(tmp_path, monkeypatch):
+    """Handles left to the garbage collector can hold a lock on the shared file."""
+    from sale_monitor.storage.purchase_store import PurchaseStore
+
+    opened, real = [], sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect",
+                        lambda *a, **k: opened.append(real(*a, **k)) or opened[-1])
+    db = str(tmp_path / "h.db")
+    PriceHistory(db)
+    store = ProductStore(db)
+    store.add(Product(name="P", url="https://a.com/p", selector=""))
+    assert store.count() == len(store.get_all()) == len(store.get_enabled()) == 1
+    assert store.update("https://a.com/p", name="Q")
+    assert store.get_by_url("https://a.com/p").name == "Q"
+    assert store.delete("https://a.com/p") and store.urls() == set()
+    PurchaseStore(db)
+    assert opened
+    for conn in opened:
+        with pytest.raises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
